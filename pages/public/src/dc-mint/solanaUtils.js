@@ -1,13 +1,49 @@
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// A blockhash expires after ~60-90 s, so a send that hasn't landed by then won't.
+const CONFIRM_TIMEOUT_MS = 90_000;
+const CONFIRM_POLL_MS = 1_000;
+
+/**
+ * Wait for a signature to reach "confirmed" by polling getSignatureStatuses.
+ * Resolves with its status (whose `err` is set if the transaction failed);
+ * throws if it isn't confirmed in time.
+ *
+ * Polling instead of `connection.confirmTransaction`, which subscribes over a
+ * WebSocket: the browser's Connection points at the Worker's HTTP-only RPC relay.
+ */
+async function waitForConfirmation(connection, signature) {
+  const deadline = Date.now() + CONFIRM_TIMEOUT_MS;
+  let delay = 500;
+  for (;;) {
+    // One failed poll (a dropped request, a 502) shouldn't abandon a sent
+    // transaction: keep polling until the deadline.
+    const status = await connection
+      .getSignatureStatuses([signature])
+      .then(({ value }) => value?.[0] ?? null, () => null);
+    if (status && (status.err || status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized")) {
+      return status;
+    }
+    if (Date.now() + delay > deadline) {
+      throw new Error(
+        `Transaction ${signature} was not confirmed within ${CONFIRM_TIMEOUT_MS / 1000} seconds. It may still land; check your wallet's activity before trying again.`,
+      );
+    }
+    await sleep(delay);
+    delay = CONFIRM_POLL_MS;
+  }
+}
+
 /**
  * Confirm a transaction landed on-chain and verify it succeeded.
  * Throws with a descriptive error if the transaction failed.
  */
 export async function confirmAndVerify(connection, signature) {
-  await connection.confirmTransaction(signature, "confirmed");
+  await waitForConfirmation(connection, signature);
 
-  // Verify success — getTransaction may lag behind confirmTransaction on some RPC nodes.
-  // Retry a few times with backoff since the index can trail behind confirmation.
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Verify success, and find the failing log line if it didn't succeed.
+  // getTransaction may lag behind the signature status on some RPC nodes, so
+  // retry a few times with backoff since the index can trail behind confirmation.
   let tx = null;
   let lastErr;
 

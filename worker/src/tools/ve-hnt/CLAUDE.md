@@ -124,8 +124,12 @@ is not open to us. Therefore:
 
 - Worker **builds unsigned** `VersionedTransaction`s with the user's
   wallet as both `position_authority` and `payer`.
-- Frontend signs via `@solana/wallet-adapter-react`'s `useWallet()` and
-  broadcasts via `Connection.sendRawTransaction`.
+- Frontend signs and sends via `@solana/wallet-adapter-react`'s
+  `useWallet().sendTransaction` (the wallet's own sign-and-send, or
+  `Connection.sendRawTransaction` through the Worker's `/shared/solana-rpc`
+  relay for wallets without one), then `confirmAndVerify` from
+  `dc-mint/solanaUtils.js`, which throws with the failing log line if a claim
+  failed on-chain.
 - If the queried wallet ≠ connected wallet, the UI hides Claim and shows
   a helium.vote deep-link instead.
 

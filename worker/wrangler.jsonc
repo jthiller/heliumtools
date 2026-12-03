@@ -33,11 +33,25 @@
     // namespace_id is account-wide, so dev and production use different ones to
     // keep their counters apart. Redeclared in env.production below — envs
     // don't inherit top-level keys.
+    //
+    // SOLANA_RPC_READ_LIMIT / SOLANA_RPC_SEND_LIMIT: per-IP limits on the
+    // browser's Solana relay (worker/src/tools/shared/handlers/solanaRpc.js),
+    // reads and sendTransaction counted apart.
     "ratelimits": [
         {
             "name": "WORKER_CALLER_CEILING",
             "namespace_id": "1001",
             "simple": { "limit": 300, "period": 60 }
+        },
+        {
+            "name": "SOLANA_RPC_READ_LIMIT",
+            "namespace_id": "1003",
+            "simple": { "limit": 120, "period": 60 }
+        },
+        {
+            "name": "SOLANA_RPC_SEND_LIMIT",
+            "namespace_id": "1005",
+            "simple": { "limit": 20, "period": 60 }
         }
     ],
     // Durable Objects:
@@ -112,6 +126,16 @@
                     "name": "WORKER_CALLER_CEILING",
                     "namespace_id": "1002",
                     "simple": { "limit": 300, "period": 60 }
+                },
+                {
+                    "name": "SOLANA_RPC_READ_LIMIT",
+                    "namespace_id": "1004",
+                    "simple": { "limit": 120, "period": 60 }
+                },
+                {
+                    "name": "SOLANA_RPC_SEND_LIMIT",
+                    "namespace_id": "1006",
+                    "simple": { "limit": 20, "period": 60 }
                 }
             ],
             "durable_objects": {

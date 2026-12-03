@@ -318,7 +318,10 @@ memo-gated) to avoid a re-render cascade.
   widely-separated bands (e.g. US915 uplinks ~902–915 vs downlinks ~923–928) get a
   fixed-width visual break (`CLUSTER_GAP_MHZ=5`). RSSI maps to opacity.
 - `SolanaProvider.jsx` — wallet-adapter (`Phantom`, `Solflare`) + `ConnectionProvider`
-  for the on-chain onboarding steps. RPC URL from `VITE_SOLANA_URL`.
+  for the on-chain onboarding steps; shared by every wallet tool (`main.jsx`). Its
+  `Connection` points at the Worker's Solana relay (`SOLANA_RPC_ENDPOINT` in
+  `lib/sharedApi.js`, `POST /shared/solana-rpc`), never at an RPC provider, so no
+  provider URL or key is in the bundle. See `worker/src/tools/shared/CLAUDE.md`.
 
 All three time-series surfaces (scatter, events bar, table) share one `hover`
 state so hovering a dot highlights the matching table row and event marker.
@@ -509,7 +512,9 @@ ECC verification HTTP endpoint: `https://ecc-verifier.web.helium.io`.
 - `MULTI_GATEWAY_HUB` — Durable Object binding (`MultiGatewayHub`).
 - `KV` binding — OUI/DevAddr catalog cache (`oui-devaddr-map`, 24h TTL) and the
   gateway last-seen record (`multi-gateway:last-seen`, no TTL).
-- Frontend: `VITE_SOLANA_URL` for the wallet-adapter connection.
+- Frontend: none. The wallet-adapter connection uses the Worker's
+  `/shared/solana-rpc` relay (the old `VITE_SOLANA_URL`, which inlined a provider
+  key into the bundle, is gone).
 
 ## Gotchas
 
