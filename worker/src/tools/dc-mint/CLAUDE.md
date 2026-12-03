@@ -103,11 +103,17 @@ prefix router in `worker/src/index.js`.
 - `constants.js` — exports `HNT_MINT` and `DC_MINT` as `PublicKey`s. The latter is
   the DC token mint `dcuc8Amr83Wz27ZkQ2K9NS6r8zRpf1J6cvArEBDZDmm`, imported by
   multi-gateway (as `DC_MINT_KEY`).
-- `solanaUtils.js` — `confirmAndVerify(connection, signature)` confirms then
+- `solanaUtils.js` — `confirmAndVerify(connection, signature)` polls
+  `getSignatureStatuses` until the signature is confirmed (every 1 s, giving up
+  after 90 s, when its blockhash has expired; a failed poll doesn't end it), then
   re-fetches via `getTransaction` (retry x5 with backoff, because `getTransaction`
-  indexing lags `confirmTransaction` on some RPC nodes) and throws a descriptive
-  error parsed from `meta.logMessages` if the tx failed on-chain. Also `cleanInt`
-  and `cleanDecimal` (locale-aware decimal normalization for the amount inputs).
+  indexing lags the signature status on some RPC nodes) and throws a descriptive
+  error parsed from `meta.logMessages` if the tx failed on-chain. It polls rather
+  than calling `connection.confirmTransaction`, which subscribes over a WebSocket:
+  the browser's `Connection` is the Worker's HTTP-only relay (`/shared/solana-rpc`).
+  Every wallet tool confirms through it (`signAndBroadcast` wraps it). Also
+  `cleanInt` and `cleanDecimal` (locale-aware decimal normalization for the amount
+  inputs).
 - `pages/public/src/lib/dcMintApi.js` — API client: `buildMintTransaction`,
   `buildDelegateTransaction`, `fetchHntPrice`, `resolvePayerKey`, plus `resolveOui`
   (which actually hits the **dc-purchase** API at `/dc-purchase/oui/<oui>`).

@@ -6,6 +6,7 @@ import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import { resolveSolanaWallet } from "../lib/solanaAddress.js";
 import { raceAbort, throwIfAborted } from "../lib/abort.js";
+import { confirmAndVerify } from "../dc-mint/solanaUtils.js";
 import {
   ArrowTopRightOnSquareIcon,
   BoltIcon,
@@ -763,7 +764,7 @@ export default function VeHnt() {
           setClaimStates((s) => ({ ...s, [mint]: "signing" }));
           const sig = await sendTransaction(tx, connection);
           setClaimStates((s) => ({ ...s, [mint]: "sending" }));
-          await connection.confirmTransaction(sig, "confirmed");
+          await confirmAndVerify(connection, sig);
           sigs.push(sig);
         }
         setClaimSignatures((sg) => ({ ...sg, [mint]: sigs }));
