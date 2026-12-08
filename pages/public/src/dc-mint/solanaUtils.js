@@ -35,6 +35,24 @@ async function waitForConfirmation(connection, signature) {
 }
 
 /**
+ * The most telling line of a failed transaction's logs. A failure inside a
+ * nested call is logged once by the program that hit it ("Program log: Error:
+ * insufficient funds", or an AnchorError) and then once per caller as a bare
+ * "Program <id> failed: custom program error: 0x1". The last of those names
+ * only the outermost program, so the program's own message goes first when
+ * there is one.
+ */
+export function failureReason(logs) {
+  let outer;
+  for (let i = logs.length - 1; i >= 0; i--) {
+    if (/error|fail/i.test(logs[i])) { outer = logs[i]; break; }
+  }
+  const own = logs.find((l) => /^Program log: (Error|AnchorError)\b/.test(l));
+  if (!own || own === outer) return outer;
+  return `${own.replace(/^Program log: (Error: )?/, "")} (${outer})`;
+}
+
+/**
  * Confirm a transaction landed on-chain and verify it succeeded.
  * Throws with a descriptive error if the transaction failed.
  */
@@ -66,12 +84,8 @@ export async function confirmAndVerify(connection, signature) {
   }
 
   if (tx.meta?.err) {
-    const logs = tx.meta.logMessages || [];
-    let errLog;
-    for (let i = logs.length - 1; i >= 0; i--) {
-      if (/error|fail/i.test(logs[i])) { errLog = logs[i]; break; }
-    }
-    throw new Error(`Transaction failed on-chain: ${errLog || JSON.stringify(tx.meta.err)}`);
+    const reason = failureReason(tx.meta.logMessages || []);
+    throw new Error(`Transaction failed on-chain: ${reason || JSON.stringify(tx.meta.err)}`);
   }
 }
 

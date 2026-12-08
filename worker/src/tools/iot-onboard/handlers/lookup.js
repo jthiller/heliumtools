@@ -1,10 +1,13 @@
 import bs58 from "bs58";
 import { PublicKey } from "@solana/web3.js";
 import { jsonResponse } from "../../../lib/response.js";
-import { keyToAssetKey, iotInfoKey, ataAddress, DC_MINT } from "../../../lib/helium-solana.js";
+import {
+  keyToAssetKey, iotInfoKey, ataAddress, DC_MINT, DATA_ONLY_CONFIG_KEY, KTA_ASSET_OFFSET, fetchAsset,
+} from "../../../lib/helium-solana.js";
 import { fetchAccount } from "../../hotspot-claimer/services/common.js";
 import { getOnboardFees } from "../services/fees.js";
 import { ONBOARDING_API_BASE } from "../config.js";
+import { parseDataOnlyConfig, isDataOnlyAsset } from "../services/dataOnly.js";
 
 /**
  * POST /lookup
@@ -36,7 +39,9 @@ export async function handleLookup(request, env) {
       getOnboardFees(env),
     ]);
 
-    // Compare maker DC balance against full onboarding cost (base + location)
+    // Compare maker DC balance against full onboarding cost (base + location).
+    // When it falls short the owner pays that same full cost: the onboarding
+    // server builds a full onboard either way (see handlers/onboard.js).
     if (makerResult) {
       const fullCost = fees.full.base + fees.full.location;
       makerResult.dc_sufficient = BigInt(makerResult.dc_balance) >= BigInt(fullCost);
@@ -44,8 +49,11 @@ export async function handleLookup(request, env) {
 
     return jsonResponse({
       maker: makerResult,
-      onchain: onchainResult || { issued: false, onboarded: false, has_location: false },
-      suggested_mode: makerResult?.dc_sufficient ? "full" : "data_only",
+      onchain: onchainResult || { issued: false, onboarded: false, has_location: false, issued_via: null },
+      // What /issue and /onboard accept as `mode`. The page offers data-only only
+      // when it sees it here, so a page ahead of its worker can't ask for a mode
+      // the worker would ignore.
+      modes: ["full", "data_only"],
       fees,
     });
   } catch (err) {
@@ -118,5 +126,28 @@ async function fetchOnchainStatus(gatewayPubkey, env) {
   // IotHotspotInfoV0: discriminator(8) + asset(32) + bump_seed(1) + location(Option<u64>)
   const has_location = onboarded && iotAccount[41] === 1;
 
-  return { issued, onboarded, has_location };
+  // How it was issued decides how it can be onboarded, and can't be changed.
+  // Only matters while the onboard is still ahead.
+  const issued_via = issued && !onboarded ? await issuedVia(ktaAccount, env) : null;
+
+  return { issued, onboarded, has_location, issued_via };
+}
+
+/**
+ * "data_only" when the Hotspot's asset is in the DAO's data-only collection,
+ * "maker" when it is in any other (a maker's). null when that can't be read,
+ * e.g. an asset minted seconds ago that the asset index doesn't have yet.
+ */
+async function issuedVia(ktaAccount, env) {
+  try {
+    const assetId = new PublicKey(ktaAccount.subarray(KTA_ASSET_OFFSET, KTA_ASSET_OFFSET + 32)).toBase58();
+    const [configAccount, asset] = await Promise.all([
+      fetchAccount(env, DATA_ONLY_CONFIG_KEY),
+      fetchAsset(env.SOLANA_RPC_URL, assetId),
+    ]);
+    if (!configAccount || !asset) return null;
+    return isDataOnlyAsset(asset, parseDataOnlyConfig(configAccount)) ? "data_only" : "maker";
+  } catch {
+    return null;
+  }
 }

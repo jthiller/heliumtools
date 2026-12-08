@@ -108,7 +108,10 @@ prefix router in `worker/src/index.js`.
   after 90 s, when its blockhash has expired; a failed poll doesn't end it), then
   re-fetches via `getTransaction` (retry x5 with backoff, because `getTransaction`
   indexing lags the signature status on some RPC nodes) and throws a descriptive
-  error parsed from `meta.logMessages` if the tx failed on-chain. It polls rather
+  error parsed from `meta.logMessages` if the tx failed on-chain: `failureReason`
+  puts the failing program's own message first ("insufficient funds", an
+  AnchorError) and the outermost `Program … failed: custom program error` line
+  after it, since that last line alone names only the top-level program. It polls rather
   than calling `connection.confirmTransaction`, which subscribes over a WebSocket:
   the browser's `Connection` is the Worker's HTTP-only relay (`/shared/solana-rpc`).
   Every wallet tool confirms through it (`signAndBroadcast` wraps it). Also
@@ -173,8 +176,9 @@ prefix router in `worker/src/index.js`.
   from this tool. It renders the modal behind a "Mint DC" action and uses
   `confirmAndVerify` for its own gateway transactions.
 - **iot-onboard** (`pages/public/src/iot-onboard/IotOnboard.jsx`) — imports
-  `confirmAndVerify` from `../dc-mint/solanaUtils.js` to verify its onboarding
-  transactions. It does **not** use the modal or build-mint endpoint.
+  `signAndBroadcast` from `../dc-mint/solanaUtils.js` for its onboarding
+  transactions, plus `DcMintModal` and `DC_MINT` for the top-up it offers when the
+  wallet paying the onboard fee is short on DC.
 - **update-location** (`pages/public/src/update-location/UpdatePanel.jsx`) —
   imports `DcMintModal`, `DC_MINT`, and `signAndBroadcast` for the DC-gated
   location re-assert flow.

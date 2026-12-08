@@ -1,16 +1,22 @@
 import { PublicKey } from "@solana/web3.js";
 import { jsonResponse } from "../../../lib/response.js";
-import { keyToAssetKey } from "../../../lib/helium-solana.js";
-import { fetchAccount } from "../../hotspot-claimer/services/common.js";
+import { keyToAssetKey, DATA_ONLY_CONFIG_KEY } from "../../../lib/helium-solana.js";
+import { fetchAccount, fetchMultipleAccounts } from "../../hotspot-claimer/services/common.js";
 import { ONBOARDING_API_BASE } from "../config.js";
+import { decodeAddGateway } from "../services/addGateway.js";
+import { DataOnlyError, parseDataOnlyConfig, buildDataOnlyIssueTransaction } from "../services/dataOnly.js";
 
 /**
  * POST /issue
- * Body: { owner, gateway_pubkey, add_gateway_txn }
+ * Body: { owner, gateway_pubkey, add_gateway_txn, mode? }
+ *   mode?: "full" (default) or "data_only". The choice is permanent for the
+ *     Hotspot: the two modes mint it into different collections.
  *
- * Forwards the BLE-signed add_gateway transaction to the Helium onboarding
- * server, which returns ready-to-sign Solana transactions for issuing the
- * compressed NFT entity.
+ * "full" forwards the BLE-signed add_gateway transaction to the Helium
+ * onboarding server, which returns a maker-signed transaction issuing the
+ * Hotspot into its maker's collection. "data_only" builds the issue here
+ * (issue_data_only_entity_v0, paid by the owner) and has the ECC verifier
+ * co-sign it against the same BLE signature; the owner still has to sign.
  */
 export async function handleIssue(request, env) {
   let body;
@@ -20,18 +26,22 @@ export async function handleIssue(request, env) {
     return jsonResponse({ error: "Invalid JSON" }, 400);
   }
 
-  const { owner: ownerStr, gateway_pubkey, add_gateway_txn } = body;
+  const { owner: ownerStr, gateway_pubkey, add_gateway_txn, mode = "full" } = body;
+  if (mode !== "full" && mode !== "data_only") return jsonResponse({ error: "Invalid mode" }, 400);
   if (!ownerStr) return jsonResponse({ error: "Missing owner address" }, 400);
   if (!gateway_pubkey) return jsonResponse({ error: "Missing gateway_pubkey" }, 400);
   if (!add_gateway_txn) {
     return jsonResponse({ error: "Missing add_gateway_txn (base64-encoded BLE response)" }, 400);
   }
 
+  let ownerPubkey;
   try {
-    new PublicKey(ownerStr);
+    ownerPubkey = new PublicKey(ownerStr);
   } catch {
     return jsonResponse({ error: "Invalid owner address" }, 400);
   }
+
+  if (mode === "data_only") return issueDataOnly(env, { ownerPubkey, gateway_pubkey, add_gateway_txn });
 
   try {
     // Short-circuit if already issued
@@ -79,6 +89,49 @@ export async function handleIssue(request, env) {
     });
   } catch (err) {
     console.error("Issue error:", err.message, err.stack);
+    return jsonResponse({ error: "Failed to build issue transaction" }, 500);
+  }
+}
+
+/**
+ * The data-only issue. The Hotspot's signature names the Hotspot and the owner
+ * it was made for; both have to be the ones in the request, so a signature
+ * can't be replayed to mint someone else's Hotspot into this wallet or this
+ * Hotspot into another one.
+ */
+async function issueDataOnly(env, { ownerPubkey, gateway_pubkey, add_gateway_txn }) {
+  let signed;
+  try {
+    signed = decodeAddGateway(add_gateway_txn);
+  } catch {
+    return jsonResponse({ error: "The Hotspot's response isn't a signed add gateway transaction" }, 400);
+  }
+  if (signed.gateway !== gateway_pubkey) {
+    return jsonResponse({ error: "The Hotspot's signature is for a different Hotspot" }, 400);
+  }
+  if (signed.owner !== ownerPubkey.toBase58()) {
+    return jsonResponse({ error: "The Hotspot signed for a different wallet. Issue again with the connected wallet." }, 400);
+  }
+
+  try {
+    const [ktaAccount, configAccount] = await fetchMultipleAccounts(env, [
+      keyToAssetKey(gateway_pubkey),
+      DATA_ONLY_CONFIG_KEY,
+    ]);
+    if (ktaAccount) return jsonResponse({ already_issued: true });
+    if (!configAccount) throw new Error("DataOnlyConfig account not found");
+
+    const transaction = await buildDataOnlyIssueTransaction(env, {
+      owner: ownerPubkey,
+      gateway: gateway_pubkey,
+      unsignedMsg: signed.unsignedMsg,
+      gatewaySignature: signed.gatewaySignature,
+      config: parseDataOnlyConfig(configAccount),
+    });
+    return jsonResponse({ already_issued: false, transactions: [transaction] });
+  } catch (err) {
+    if (err instanceof DataOnlyError) return jsonResponse({ error: err.message, code: err.code }, err.status);
+    console.error("Data-only issue error:", err.message, err.stack);
     return jsonResponse({ error: "Failed to build issue transaction" }, 500);
   }
 }

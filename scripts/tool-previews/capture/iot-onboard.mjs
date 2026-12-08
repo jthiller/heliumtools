@@ -30,8 +30,8 @@
 //                       name, Disconnect)
 //   wifi-macro.png      the WiFi card (current/saved network, the eight scanned
 //                       network chips with Rooftop-Mesh-5G selected, SSID form)
-//   mode-macro.png      the Onboarding Mode block (Full Onboard (PoC) selected vs
-//                       Data-Only, with the on-chain DC fees)
+//   mode-macro.png      the Onboarding Mode block (Full Onboard (PoC) selected with
+//                       its on-chain DC fee; Data-Only closed, as the mock Hotspot is maker-issued)
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,7 +52,7 @@ const META = {
   slug: "iot-onboard",
   route: "/iot-onboard",
   wallet: "79EgtsdW9mPgqWMZZqyNffDkhv1d9VHFGDaXDm4muU6n (single; fake read-only connect, only so the onboarding step renders its connected state)",
-  notes: "Web Bluetooth is MOCKED (capture/iot-onboard.ble-mock.mjs): navigator.bluetooth.requestDevice() returns a fake gateway-config Hotspot (GATT service 0fda92b2-...) serving ASCII pubkey/onboarding key/ethernet/SSID and protobuf diagnostics_v1 + wifi_services_v1 values. The keys are freshly generated checksum-valid Helium ecc_compact addresses that belong to no real Hotspot (animal name Electric Pewter Perch). The mock reports one saved WiFi network (the current one), so the Diagnostics and WiFi cards end level with no blank space. POST /iot-onboard/lookup is fulfilled locally (maker RAKwireless with insufficient DC, issued=true, onboarded=false) because the fake Hotspot is not on chain. Fees are the real values from GET /iot-onboard/fees: full 1,000,000+100,000 DC, data-only 50,000+50,000 DC. Location: the centre of H3 res-12 cell 8c3944603ad09ff (41.390695, 2.161161) in Barcelona Eixample. The cell sits in the chamfered west corner of the block east of the octagonal Carrer de València × Carrer de Balmes intersection (OSM node 41.3907357, 2.1607406). The map is zoomed to z17 for full/assert-location and z17.6 for detail, through the map's own easeTo, the same path a wheel zoom takes. Interactions: Pair Hotspot (mock), WiFi Scan (mock read), select the Rooftop-Mesh-5G chip, select the Full Onboard (PoC) card, type lat/lng and elevation 12. Never clicked Connect, Identify, Issue or Onboard. The BLE mock refuses ADD_GATEWAY and wallet signing is disabled. The open-elevation autofill call is aborted, so the elevation is typed instead. Crop hygiene: hero/diagnostics/wifi-networks hide the page intro and every non-subject card with visibility:hidden, so no sibling edge bleeds into the padding (edge strips verified as pure background). viewport.png is scrolled 13px so the fold falls 5px below the Diagnostics/WiFi cards, in the gap above the On-Chain Onboarding panel, and the header logo stays whole. assert-location.png collapses maker/status/mode with the hidden attribute (Tailwind space-y skips it), so the banner sits 16px under the header divider. onboarding-mode.png lifts the location step out of the flow, and gives the selected card its own compositor layer at the same 1.02 scale: painted in place, its translucent tint rasterized with a 1/255 blocky rounding pattern (the earlier ghost). The tint is now verified flat. Dropped: pair-card.png (the pre-pairing CTA start state does not satisfy the no-empty-states rule). Art-direction note: the strongest, most tool-unique content is the identity bar (Bluetooth signal icon + animal name), the Available Networks chip cluster with the teal-selected SSID, and the Connect button. The WiFi password field shows its placeholder (no password typed). The H3 hex map also appears in Update Hotspot Location and Mobile WiFi Onboarding, so keep it secondary for this tool.",
+  notes: "Web Bluetooth is MOCKED (capture/iot-onboard.ble-mock.mjs): navigator.bluetooth.requestDevice() returns a fake gateway-config Hotspot (GATT service 0fda92b2-...) serving ASCII pubkey/onboarding key/ethernet/SSID and protobuf diagnostics_v1 + wifi_services_v1 values. The keys are freshly generated checksum-valid Helium ecc_compact addresses that belong to no real Hotspot (animal name Electric Pewter Perch). The mock reports one saved WiFi network (the current one), so the Diagnostics and WiFi cards end level with no blank space. POST /iot-onboard/lookup is fulfilled locally (maker RAKwireless with insufficient DC, issued=true, onboarded=false) because the fake Hotspot is not on chain. Fees are the real values from GET /iot-onboard/fees: full 1,000,000+100,000 DC (the mock Hotspot is maker-issued, so the Data-Only card is closed and shows no fee). Location: the centre of H3 res-12 cell 8c3944603ad09ff (41.390695, 2.161161) in Barcelona Eixample. The cell sits in the chamfered west corner of the block east of the octagonal Carrer de València × Carrer de Balmes intersection (OSM node 41.3907357, 2.1607406). The map is zoomed to z17 for full/assert-location and z17.6 for detail, through the map's own easeTo, the same path a wheel zoom takes. Interactions: Pair Hotspot (mock), WiFi Scan (mock read), select the Rooftop-Mesh-5G chip, select the Full Onboard (PoC) card, type lat/lng and elevation 12. Never clicked Connect, Identify, Issue or Onboard. The BLE mock refuses ADD_GATEWAY and wallet signing is disabled. The open-elevation autofill call is aborted, so the elevation is typed instead. Crop hygiene: hero/diagnostics/wifi-networks hide the page intro and every non-subject card with visibility:hidden, so no sibling edge bleeds into the padding (edge strips verified as pure background). viewport.png is scrolled 13px so the fold falls 5px below the Diagnostics/WiFi cards, in the gap above the On-Chain Onboarding panel, and the header logo stays whole. assert-location.png collapses maker/status/mode with the hidden attribute (Tailwind space-y skips it), so the banner sits 16px under the header divider. onboarding-mode.png lifts the location step out of the flow, and gives the selected card its own compositor layer at the same 1.02 scale: painted in place, its translucent tint rasterized with a 1/255 blocky rounding pattern (the earlier ghost). The tint is now verified flat. Dropped: pair-card.png (the pre-pairing CTA start state does not satisfy the no-empty-states rule). Art-direction note: the strongest, most tool-unique content is the identity bar (Bluetooth signal icon + animal name), the Available Networks chip cluster with the teal-selected SSID, and the Connect button. The WiFi password field shows its placeholder (no password typed). The H3 hex map also appears in Update Hotspot Location and Mobile WiFi Onboarding, so keep it secondary for this tool.",
 };
 
 // Barcelona's Eixample: Cerdà's chamfered (octagonal) intersections read well around the
@@ -142,8 +142,8 @@ async function setup(page, fees) {
     status: 200, contentType: 'application/json',
     body: JSON.stringify({
       maker: { name: 'RAKwireless', address: null, dc_balance: 284150, dc_sufficient: false },
-      onchain: { issued: true, onboarded: false, has_location: false },
-      suggested_mode: 'data_only',
+      onchain: { issued: true, onboarded: false, has_location: false, issued_via: 'maker' },
+      modes: ['full', 'data_only'],
       fees,
     }),
   }));
@@ -284,7 +284,7 @@ async function sources({ newPage, shoot, sleep }, fees) {
         await sleep(300);
         await shoot(page, 'full', P(theme, 'full.png'));
         const fh = await page.evaluate(() => document.documentElement.scrollHeight);
-        record(theme, 'full.png', 'full-page', 'Entire page: identity bar, Diagnostics + WiFi panels, and the On-Chain Onboarding panel (maker info, on-chain status, Full/Data-Only mode cards, location step with the CARTO map + H3 hex at an Eixample corner, fields, cost, CTA)', { width: VIEW.width, height: fh }, 'backdrop');
+        record(theme, 'full.png', 'full-page', 'Entire page: identity bar, Diagnostics + WiFi panels, and the On-Chain Onboarding panel (maker info, on-chain status, the mode cards (Full selected, Data-Only closed), location step with the CARTO map + H3 hex at an Eixample corner, fields, cost, CTA)', { width: VIEW.width, height: fh }, 'backdrop');
       }
 
       await setVisible([handles.intro], false);
@@ -317,7 +317,7 @@ async function sources({ newPage, shoot, sleep }, fees) {
       }
 
       await setVisible([handles.identity, handles.diag, handles.wifi], false);
-      // Maker + on-chain status + the full/data-only mode cards, location step collapsed.
+      // Maker + on-chain status + the mode cards, location step collapsed.
       {
         // The step (with the WebGL map) is lifted out of the flow but kept alive and hidden,
         // rather than display:none'd: freeing the map's GPU surfaces is what left a faint
@@ -333,7 +333,7 @@ async function sources({ newPage, shoot, sleep }, fees) {
         await sleep(400);
         const r = frame([await box(handles.onboard)], 40, 32);
         await shootClip(page, r, P(theme, 'onboarding-mode.png'), sleep);
-        record(theme, 'onboarding-mode.png', 'element', 'On-Chain Onboarding card top (location step collapsed out): maker info (RAKwireless, insufficient DC), on-chain status (Issued Yes), and the Full Onboard (PoC) vs Data-Only mode cards with Full selected and the real on-chain DC fees', r, 'supporting');
+        record(theme, 'onboarding-mode.png', 'element', 'On-Chain Onboarding card top (location step collapsed out): maker info (RAKwireless, insufficient DC), on-chain status (Issued Yes), and the mode cards: Full Onboard (PoC) selected with the real on-chain DC fee, Data-Only closed (maker-issued)', r, 'supporting');
         await restore();
         for (const b of modeBtns) await b.evaluate((el) => { el.style.willChange = ''; });
         await waitMapIdle(page, sleep, 1500);
@@ -427,7 +427,7 @@ async function macros({ newPage, settle, sleep, shootRect }, fees) {
   const describes = {
     'identity-macro.png': `Macro (dpr ${MACRO_DPR}) of the paired Hotspot's identity bar: Bluetooth signal icon, animal name Electric Pewter Perch, device name Helium Hotspot 3C72, Disconnect button.`,
     'wifi-macro.png': `Macro (dpr ${MACRO_DPR}) of the WiFi card: current connection Rooftop-Mesh, one saved network, eight scanned network chips with Rooftop-Mesh-5G selected in the accent colour, SSID + password form and Connect button.`,
-    'mode-macro.png': `Macro (dpr ${MACRO_DPR}) of the Onboarding Mode block: Full Onboard (PoC) selected vs Data-Only, with the real on-chain fees (~0.004 SOL + 1,100,000 DC ($11.00) / + 100,000 DC ($1.00)).`,
+    'mode-macro.png': `Macro (dpr ${MACRO_DPR}) of the Onboarding Mode block: Full Onboard (PoC) selected with the real on-chain fee (~0.004 SOL + 1,100,000 DC ($11.00)), Data-Only closed with no fee (maker-issued).`,
   };
 
   const shots = [];

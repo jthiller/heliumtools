@@ -1,19 +1,32 @@
 import { PublicKey } from "@solana/web3.js";
 import { jsonResponse } from "../../../lib/response.js";
-import { keyToAssetKey, iotInfoKey } from "../../../lib/helium-solana.js";
-import { fetchAccount } from "../../hotspot-claimer/services/common.js";
+import {
+  keyToAssetKey, iotInfoKey, ataAddress, DC_MINT, DATA_ONLY_CONFIG_KEY, KTA_ASSET_OFFSET,
+} from "../../../lib/helium-solana.js";
+import { fetchMultipleAccounts } from "../../hotspot-claimer/services/common.js";
+import { getOnboardFees } from "../services/fees.js";
 import { ONBOARDING_API_BASE } from "../config.js";
+import { DataOnlyError, parseDataOnlyConfig, buildDataOnlyOnboardTransaction } from "../services/dataOnly.js";
 
 /**
  * POST /onboard
- * Body: { owner, gateway_pubkey, user_pays?, location?, elevation?, gain? }
- *   user_pays?: when true, owner pays DC; otherwise the maker covers DC and SOL
+ * Body: { owner, gateway_pubkey, mode?, user_pays?, location?, elevation?, gain? }
+ *   mode?: "full" (default) or "data_only". It has to match how the Hotspot
+ *     was issued; a maker-issued Hotspot asked for data_only is refused (409).
+ *   user_pays?: full mode only. When true, owner pays DC; otherwise the maker
+ *     covers DC and SOL. In data_only mode the owner always pays.
  *   location?: H3 resolution-12 cell index as hex string
  *   elevation?: altitude in meters
  *   gain?: antenna gain in dBi × 10
  *
- * Forwards to the Helium onboarding server which builds the appropriate
- * Solana transactions based on the maker's configuration (full PoC vs data-only).
+ * Whenever the owner pays, their DC balance is checked first: a short wallet
+ * gets a 400 with code "insufficient_dc" plus required_dc / balance_dc, and no
+ * transaction.
+ *
+ * "full" forwards to the Helium onboarding server, which builds
+ * onboard_iot_hotspot_v0: it burns the full base fee, plus the full location
+ * fee when a location is asserted, from the payer's DC account. "data_only"
+ * builds onboard_data_only_iot_hotspot_v0 here, at the data-only fees.
  */
 export async function handleOnboard(request, env) {
   let body;
@@ -23,36 +36,76 @@ export async function handleOnboard(request, env) {
     return jsonResponse({ error: "Invalid JSON" }, 400);
   }
 
-  const { owner: ownerStr, gateway_pubkey, location, elevation, gain, user_pays } = body;
+  const { owner: ownerStr, gateway_pubkey, location, elevation, gain, user_pays, mode = "full" } = body;
+  if (mode !== "full" && mode !== "data_only") return jsonResponse({ error: "Invalid mode" }, 400);
+  const dataOnly = mode === "data_only";
   if (!ownerStr) return jsonResponse({ error: "Missing owner address" }, 400);
   if (!gateway_pubkey) return jsonResponse({ error: "Missing gateway_pubkey" }, 400);
   if (location !== undefined && location !== null && !/^[0-9a-fA-F]+$/.test(location)) {
     return jsonResponse({ error: "Invalid location (must be hex H3 cell index)" }, 400);
   }
 
+  let ownerPubkey;
   try {
-    new PublicKey(ownerStr);
+    ownerPubkey = new PublicKey(ownerStr);
   } catch {
     return jsonResponse({ error: "Invalid owner address" }, 400);
   }
 
   try {
-    const [ktaAccount, iotAccount] = await Promise.all([
-      fetchAccount(env, keyToAssetKey(gateway_pubkey)),
-      fetchAccount(env, iotInfoKey(gateway_pubkey)),
+    // One batched read, so an RPC error fails the request instead of reading
+    // as a missing account (and, for the DC account, as a zero balance).
+    const [ktaAccount, iotAccount, dcAccount, configAccount] = await fetchMultipleAccounts(env, [
+      keyToAssetKey(gateway_pubkey),
+      iotInfoKey(gateway_pubkey),
+      ataAddress(ownerPubkey, DC_MINT),
+      ...(dataOnly ? [DATA_ONLY_CONFIG_KEY] : []),
     ]);
 
     if (!ktaAccount) {
       return jsonResponse({ error: "Gateway not yet issued on-chain. Run issue step first." }, 400);
     }
-    if (iotAccount && !location) {
+    // A data-only onboard creates the IoT info account, so it can't follow one.
+    if (iotAccount && (dataOnly || !location)) {
       return jsonResponse({ already_onboarded: true });
+    }
+
+    // The burn fails on chain as a bare "custom program error: 0x1" when the
+    // payer is short (in full mode, after the maker has paid the transaction
+    // fee). Refuse here instead, with the numbers.
+    if (dataOnly || user_pays) {
+      const fees = (await getOnboardFees(env))[dataOnly ? "data_only" : "full"];
+      const requiredDc = fees.base + (location ? fees.location : 0);
+      // SPL token account: amount is a u64 at byte 64.
+      const balanceDc = dcAccount ? dcAccount.readBigUInt64LE(64) : 0n;
+      if (balanceDc < BigInt(requiredDc)) {
+        return jsonResponse({
+          error: `Your wallet has ${Number(balanceDc).toLocaleString("en-US")} DC. This onboard burns ${requiredDc.toLocaleString("en-US")} DC.`,
+          code: "insufficient_dc",
+          required_dc: requiredDc,
+          balance_dc: balanceDc.toString(),
+        }, 400);
+      }
+    }
+
+    if (dataOnly) {
+      if (!configAccount) throw new Error("DataOnlyConfig account not found");
+      const transaction = await buildDataOnlyOnboardTransaction(env, {
+        owner: ownerPubkey,
+        gateway: gateway_pubkey,
+        assetId: new PublicKey(ktaAccount.subarray(KTA_ASSET_OFFSET, KTA_ASSET_OFFSET + 32)).toBase58(),
+        config: parseDataOnlyConfig(configAccount),
+        location,
+        elevation,
+        gain,
+      });
+      return jsonResponse({ already_onboarded: false, transactions: [transaction] });
     }
 
     // Convert H3 hex string to decimal (onboarding server expects decimal u64)
     const locationDecimal = location ? BigInt("0x" + location).toString() : undefined;
 
-    // Only set `payer` when the user is paying DC (data-only mode or insufficient maker DC).
+    // Only set `payer` when the user is paying DC (the maker doesn't hold enough).
     // Omitting `payer` makes the maker cover both DC and SOL fees.
     const payload = { entityKey: gateway_pubkey };
     if (user_pays) payload.payer = ownerStr;
@@ -95,6 +148,7 @@ export async function handleOnboard(request, env) {
       transactions,
     });
   } catch (err) {
+    if (err instanceof DataOnlyError) return jsonResponse({ error: err.message, code: err.code }, err.status);
     console.error("Onboard error:", err.message, err.stack);
     return jsonResponse({ error: "Failed to build onboard transaction" }, 500);
   }
