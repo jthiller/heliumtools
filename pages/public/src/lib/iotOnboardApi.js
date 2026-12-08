@@ -24,7 +24,19 @@ export async function lookupHotspot(onboardingKey, gatewayPubkey) {
   return data;
 }
 
-export async function requestIssue(owner, gatewayPubkey, addGatewayTxn) {
+/**
+ * An Error carrying the worker's `code` (e.g. "insufficient_dc",
+ * "asset_not_indexed") and the response body as `data`.
+ */
+function apiError(res, data) {
+  const err = new Error(data?.error || `Server returned ${res.status}`);
+  err.code = data?.code;
+  err.data = data;
+  return err;
+}
+
+/** @param {"full"|"data_only"} mode how to issue; permanent for the Hotspot */
+export async function requestIssue(owner, gatewayPubkey, addGatewayTxn, mode) {
   const res = await fetch(`${API_BASE}/issue`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -32,20 +44,22 @@ export async function requestIssue(owner, gatewayPubkey, addGatewayTxn) {
       owner,
       gateway_pubkey: gatewayPubkey,
       add_gateway_txn: addGatewayTxn,
+      mode,
     }),
   });
   const data = await parseJson(res);
-  if (!res.ok) throw new Error(data?.error || `Server returned ${res.status}`);
+  if (!res.ok) throw apiError(res, data);
   return data;
 }
 
-export async function requestOnboard(owner, gatewayPubkey, { location, elevation, gain, user_pays }) {
+/** `mode` has to match how the Hotspot was issued. */
+export async function requestOnboard(owner, gatewayPubkey, { mode, location, elevation, gain, user_pays }) {
   const res = await fetch(`${API_BASE}/onboard`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ owner, gateway_pubkey: gatewayPubkey, location, elevation, gain, user_pays }),
+    body: JSON.stringify({ owner, gateway_pubkey: gatewayPubkey, mode, location, elevation, gain, user_pays }),
   });
   const data = await parseJson(res);
-  if (!res.ok) throw new Error(data?.error || `Server returned ${res.status}`);
+  if (!res.ok) throw apiError(res, data);
   return data;
 }

@@ -7,10 +7,10 @@ through a Durable Object. It also builds the on-chain issue and onboard
 transactions (`handlers/issue.js`) to register a gateway to a Solana wallet.
 
 Packet data comes from an upstream LoRaWAN aggregator host (default
-`hotspot.heliumtools.org`, `lib/host.js`); see "Upstream / Fork". This is the
-only consumer of the IoT onboard builder (`buildOnboardInstruction`) in
-`worker/src/lib/helium-solana.js` (`buildIssueInstruction` is shared with
-mobile-onboard), and the only tool in the repo backed by a Durable Object.
+`hotspot.heliumtools.org`, `lib/host.js`); see "Upstream / Fork". It shares the
+IoT onboard builder (`buildOnboardInstruction`) in
+`worker/src/lib/helium-solana.js` with iot-onboard's data-only mode
+(`buildIssueInstruction` with that and mobile-onboard).
 
 ## Upstream / Fork
 
@@ -422,9 +422,9 @@ NwkID per a fixed bit-width table, assembles the 24-bit NetID.
 ## On-Chain Onboarding
 
 Two-step Solana flow, both built server-side in `handlers/issue.js` using
-`worker/src/lib/helium-solana.js` (multi-gateway is the **only consumer** of
-`buildOnboardInstruction`; `buildIssueInstruction` is also used by
-mobile-onboard — `iot-onboard` delegates to
+`worker/src/lib/helium-solana.js` (`buildOnboardInstruction` is shared with
+iot-onboard's data-only mode; `buildIssueInstruction` with that and
+mobile-onboard — iot-onboard's full mode delegates to
 the Helium onboarding server instead). Note both steps register the gateway as a
 **data-only IoT Hotspot** (no PoC): 50,000 DC base + 50,000 DC location =
 100,000 DC, which is what `ONBOARD_DC_COST` below uses. The 1,000,000 DC base is
@@ -473,13 +473,18 @@ entered antenna gain by 10. The DC balance check uses `ONBOARD_DC_COST=100000`
 - **shared/geo** — `MultiGateway.jsx` calls `fetchGeo()` from
   `pages/public/src/lib/sharedApi.js` (worker `GET /shared/geo`) to seed the
   location-assertion form with the requester's CF-derived lat/lng.
-- **iot-onboard** — solves the same on-chain problem (issue → onboard) but
-  delegates txn building to `onboarding.dewi.org`; multi-gateway builds the txns
-  locally via the shared lib. The two are independent; do not converge them
-  without care.
-- **`worker/src/lib/helium-solana.js`** — multi-gateway is the sole consumer of
-  `buildOnboardInstruction`; `buildIssueInstruction` and the related PDA/offset
-  exports are shared with **mobile-onboard**. Changes there affect both tools.
+- **iot-onboard** — solves the same on-chain problem (issue → onboard). Its full
+  mode delegates txn building to `onboarding.dewi.org`; its data-only mode
+  (`worker/src/tools/iot-onboard/services/dataOnly.js`) builds the same two
+  transactions as `handlers/issue.js` here, from a Bluetooth signature instead of
+  the aggregator's. mobile-onboard's `handlers/issue.js` is a third copy of the
+  ECC-verifier issue transaction. The copies are independent; do not converge
+  them without care, but a change to what the ECC verifier accepts has to reach
+  all three.
+- **`worker/src/lib/helium-solana.js`** — `buildOnboardInstruction` is shared
+  with **iot-onboard**; `buildIssueInstruction` and the related PDA/offset
+  exports with **iot-onboard** and **mobile-onboard**. Changes there affect all
+  three tools.
 
 ## On-Chain Programs
 
