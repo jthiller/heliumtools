@@ -9,7 +9,9 @@
  */
 import bs58 from "bs58";
 import { PublicKey } from "@solana/web3.js";
-import { CONFIG_COLLECTION_OFFSET, CONFIG_MERKLE_OFFSET, KTA_ASSET_OFFSET } from "../../../lib/helium-solana.js";
+import {
+  CONFIG_COLLECTION_OFFSET, CONFIG_MERKLE_OFFSET, KTA_ASSET_OFFSET, IOT_INFO_LOCATION_OFFSET,
+} from "../../../lib/helium-solana.js";
 
 export const ADD_GATEWAY = {
   // Carries 64-byte placeholder owner and payer signatures, which must be dropped.
@@ -30,25 +32,32 @@ export const ADD_GATEWAY = {
   },
 };
 
-export const RPC_URL = "https://rpc.example/?api-key=SECRET-KEY";
+const RPC_URL = "https://rpc.example/?api-key=SECRET-KEY";
 export const FEES = { full: { base: 1_000_000, location: 100_000 }, data_only: { base: 50_000, location: 50_000 } };
 export const env = { SOLANA_RPC_URL: RPC_URL, KV: { get: async () => FEES, put: async () => {} } };
 
 /** A deterministic, valid public key for a one-byte seed. */
 export const key = (seed) => new PublicKey(Buffer.alloc(32, seed));
 
-export const DATA_ONLY_COLLECTION = key(21);
+const DATA_ONLY_COLLECTION = key(21);
 export const DATA_ONLY_TREE = key(22);
 export const MAKER_COLLECTION = key(23);
 export const MAKER_TREE = key(24);
-export const ASSET_ID = key(25);
+const ASSET_ID = key(25);
 
-/** DataOnlyConfigV0 bytes naming the collection and current tree above. */
-export function dataOnlyConfig() {
+/** DataOnlyConfigV0 bytes naming the data-only collection and `tree` as its current tree. */
+export function dataOnlyConfig(tree = DATA_ONLY_TREE) {
   const buf = Buffer.alloc(CONFIG_MERKLE_OFFSET + 32 + 16);
   DATA_ONLY_COLLECTION.toBuffer().copy(buf, CONFIG_COLLECTION_OFFSET);
-  DATA_ONLY_TREE.toBuffer().copy(buf, CONFIG_MERKLE_OFFSET);
+  tree.toBuffer().copy(buf, CONFIG_MERKLE_OFFSET);
   return buf;
+}
+
+/** IotHotspotInfoV0 bytes: an optional location, no elevation or gain, then is_full_hotspot. */
+export function iotInfo({ location = false, full = true } = {}) {
+  const head = Buffer.alloc(IOT_INFO_LOCATION_OFFSET);
+  const loc = location ? Buffer.concat([Buffer.from([1]), Buffer.alloc(8, 7)]) : Buffer.from([0]);
+  return Buffer.concat([head, loc, Buffer.from([0, 0, full ? 1 : 0, 0, 0])]);
 }
 
 /** KeyToAssetV0 bytes pointing at ASSET_ID. */
@@ -93,7 +102,7 @@ export const DAS_PROOF = {
   proof: [key(41), key(42), key(43)].map((k) => k.toBase58()),
 };
 
-const json = (body, status = 200) =>
+export const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 /**
@@ -124,23 +133,18 @@ export function mockFetch(t, { rpc = {}, other } = {}) {
   return calls;
 }
 
-/** getMultipleAccounts result for a list of Buffer | null. */
-export const accounts = (list) => ({
-  context: { slot: 1 },
-  value: list.map((buf) => (buf ? { data: [buf.toString("base64"), "base64"] } : null)),
-});
-
-/** getAccountInfo result (web3.js shape) for a Buffer | null. */
-export const accountInfo = (buf) => ({
-  context: { slot: 1 },
-  value: buf
+const rpcAccount = (buf) =>
+  buf
     ? { data: [buf.toString("base64"), "base64"], executable: false, lamports: 1, owner: key(1).toBase58(), rentEpoch: 0, space: buf.length }
-    : null,
-});
+    : null;
+
+/** getMultipleAccounts result for a list of Buffer | null. */
+export const accounts = (list) => ({ context: { slot: 1 }, value: list.map(rpcAccount) });
+
+/** getAccountInfo result for a Buffer | null. */
+export const accountInfo = (buf) => ({ context: { slot: 1 }, value: rpcAccount(buf) });
 
 export const LATEST_BLOCKHASH = {
   context: { slot: 1 },
   value: { blockhash: key(50).toBase58(), lastValidBlockHeight: 100 },
 };
-
-export { json };

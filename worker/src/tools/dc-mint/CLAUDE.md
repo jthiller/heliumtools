@@ -109,9 +109,15 @@ prefix router in `worker/src/index.js`.
   re-fetches via `getTransaction` (retry x5 with backoff, because `getTransaction`
   indexing lags the signature status on some RPC nodes) and throws a descriptive
   error parsed from `meta.logMessages` if the tx failed on-chain: `failureReason`
-  puts the failing program's own message first ("insufficient funds", an
-  AnchorError) and the outermost `Program … failed: custom program error` line
-  after it, since that last line alone names only the top-level program. It polls rather
+  walks the call stack the logs describe to the innermost call that failed and
+  leads with the last thing that call logged itself ("insufficient funds", an
+  AnchorError, the System Program's "Transfer: insufficient lamports …"), then
+  the outermost `Program … failed: custom program error` line, since that line
+  alone names only the top-level program and its code alone can't tell a DC
+  shortfall from a SOL one. `signAndBroadcast(…, { preflight: true })` has a
+  wallet-signed transaction simulated before it is sent and reports a refused
+  simulation through the same `failureReason` ("Transaction would fail: …");
+  the default stays `skipPreflight`. It polls rather
   than calling `connection.confirmTransaction`, which subscribes over a WebSocket:
   the browser's `Connection` is the Worker's HTTP-only relay (`/shared/solana-rpc`).
   Every wallet tool confirms through it (`signAndBroadcast` wraps it). Also
@@ -177,7 +183,8 @@ prefix router in `worker/src/index.js`.
   `confirmAndVerify` for its own gateway transactions.
 - **iot-onboard** (`pages/public/src/iot-onboard/IotOnboard.jsx`) — imports
   `signAndBroadcast` from `../dc-mint/solanaUtils.js` for its onboarding
-  transactions, plus `DcMintModal` and `DC_MINT` for the top-up it offers when the
+  transactions (with `preflight: true` for the data-only ones, which the wallet
+  pays for), plus `DcMintModal` and `DC_MINT` for the top-up it offers when the
   wallet paying the onboard fee is short on DC.
 - **update-location** (`pages/public/src/update-location/UpdatePanel.jsx`) —
   imports `DcMintModal`, `DC_MINT`, and `signAndBroadcast` for the DC-gated

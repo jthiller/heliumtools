@@ -142,8 +142,8 @@ async function setup(page, fees) {
     status: 200, contentType: 'application/json',
     body: JSON.stringify({
       maker: { name: 'RAKwireless', address: null, dc_balance: 284150, dc_sufficient: false },
-      onchain: { issued: true, onboarded: false, has_location: false, issued_via: 'maker' },
-      modes: ['full', 'data_only'],
+      onchain: { issued: true, onboarded: false, has_location: false },
+      modes: ['full'], // issued through its maker, so full is the only mode left
       fees,
     }),
   }));

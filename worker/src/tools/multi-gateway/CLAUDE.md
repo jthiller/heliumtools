@@ -7,10 +7,10 @@ through a Durable Object. It also builds the on-chain issue and onboard
 transactions (`handlers/issue.js`) to register a gateway to a Solana wallet.
 
 Packet data comes from an upstream LoRaWAN aggregator host (default
-`hotspot.heliumtools.org`, `lib/host.js`); see "Upstream / Fork". This is the
-only consumer of the IoT onboard builder (`buildOnboardInstruction`) in
-`worker/src/lib/helium-solana.js` (`buildIssueInstruction` is shared with
-mobile-onboard), and the only tool in the repo backed by a Durable Object.
+`hotspot.heliumtools.org`, `lib/host.js`); see "Upstream / Fork". It shares the
+IoT onboard builder (`buildOnboardInstruction`) in
+`worker/src/lib/helium-solana.js` with iot-onboard's data-only mode
+(`buildIssueInstruction` with that and mobile-onboard).
 
 ## Upstream / Fork
 
@@ -477,8 +477,10 @@ entered antenna gain by 10. The DC balance check uses `ONBOARD_DC_COST=100000`
   mode delegates txn building to `onboarding.dewi.org`; its data-only mode
   (`worker/src/tools/iot-onboard/services/dataOnly.js`) builds the same two
   transactions as `handlers/issue.js` here, from a Bluetooth signature instead of
-  the aggregator's. The two copies are independent; do not converge them without
-  care, but a change to what the ECC verifier accepts has to reach both.
+  the aggregator's. mobile-onboard's `handlers/issue.js` is a third copy of the
+  ECC-verifier issue transaction. The copies are independent; do not converge
+  them without care, but a change to what the ECC verifier accepts has to reach
+  all three.
 - **`worker/src/lib/helium-solana.js`** — `buildOnboardInstruction` is shared
   with **iot-onboard**; `buildIssueInstruction` and the related PDA/offset
   exports with **iot-onboard** and **mobile-onboard**. Changes there affect all

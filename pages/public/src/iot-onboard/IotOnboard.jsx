@@ -11,11 +11,12 @@ import StatusBanner from '../components/StatusBanner.jsx';
 import { useWebMcpTools } from '../webmcp/useWebMcpTools.js';
 import { iotOnboardTools } from './webmcpTools.js';
 import CopyButton from '../components/CopyButton.jsx';
-import { signAndBroadcast, confirmAndVerify } from '../dc-mint/solanaUtils.js';
+import { signAndBroadcast } from '../dc-mint/solanaUtils.js';
 import DcMintModal from '../dc-mint/DcMintModal.jsx';
 import { DC_MINT } from '../dc-mint/constants.js';
 import { lookupHotspot, requestIssue, requestOnboard } from '../lib/iotOnboardApi.js';
 import useDarkMode from '../lib/useDarkMode.js';
+import { sleep } from '../lib/utils.js';
 import useHotspotBle from './useHotspotBle.js';
 import {
   SignalIcon,
@@ -60,7 +61,7 @@ function formatDcCost(mode, fees) {
 }
 
 // How a Hotspot is issued fixes how it can be onboarded, for good. Shown on the
-// card for the mode that is no longer open, keyed by the mode it is locked to.
+// card for the mode that is closed, keyed by the one mode still open.
 const MODE_LOCK_REASON = {
   full: 'This Hotspot was issued through its maker, so it can only be onboarded in full.',
   data_only: 'This Hotspot was issued as data-only, which is permanent.',
@@ -474,7 +475,8 @@ function OnboardPanel({ ble }) {
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupError, setLookupError] = useState(null);
 
-  // Step machine: lookup → issue → location → onboard → done
+  // Step machine: lookup → issue → location → done, or lookup → no_location for
+  // a Hotspot that is onboarded but has no location (not this tool's job).
   const [step, setStep] = useState('lookup');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -486,7 +488,15 @@ function OnboardPanel({ ble }) {
   const [lookupNonce, setLookupNonce] = useState(0); // bump to re-run the lookup
   const [dcBalance, setDcBalance] = useState(null); // connected wallet's DC; null until read
   const [balanceNonce, setBalanceNonce] = useState(0); // bump to re-read it
-  const [showDcModal, setShowDcModal] = useState(false);
+  const [topUpDc, setTopUpDc] = useState(null); // DC to offer in the mint dialog; null = closed
+
+  // False once the panel is gone (the Hotspot's Bluetooth session ended), so a
+  // retry that is still waiting doesn't keep calling the worker.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   // Location fields
   const [lat, setLat] = useState('');
@@ -509,22 +519,18 @@ function OnboardPanel({ ble }) {
         setLookupData(data);
         if (data.fees) setFees(data.fees);
 
-        // Determine initial step from on-chain status
-        const onchain = data.onchain;
-        if (onchain.onboarded && onchain.has_location) {
-          setStep('done');
-        } else if (onchain.onboarded && !onchain.has_location) {
-          setStep('location');
-        } else if (onchain.issued) {
-          setStep('location');
-        } else {
-          setStep('issue');
-        }
+        // The step follows the chain. An onboarded Hotspot can't be onboarded
+        // again; one without a location gets it from Update Hotspot Location.
+        const { issued, onboarded, has_location } = data.onchain;
+        setStep(onboarded ? (has_location ? 'done' : 'no_location') : issued ? 'location' : 'issue');
       })
       .catch((err) => {
         if (cancelled) return;
+        // No lookup, no step: issuing blind would settle the mode for good
+        // without the owner having been shown the choice.
         setLookupError(err.message);
-        setStep('issue');
+        setLookupData(null);
+        setStep('lookup');
       })
       .finally(() => { if (!cancelled) setLookupLoading(false); });
 
@@ -599,28 +605,36 @@ function OnboardPanel({ ble }) {
     && Number.isFinite(parseFloat(lat)) && Number.isFinite(parseFloat(lng))
     && Number.isFinite(parseInt(elevation)) && Number.isFinite(parseFloat(gain));
 
-  // The onboard mode. Issuing is what settles it: a Hotspot issued through its
-  // maker can only be onboarded in full, one issued data-only only as data-only.
-  // So an issued Hotspot is locked to its mode, and an un-issued one whose owner
-  // would pay either way has no mode until the owner picks one.
+  // The onboard mode. Issuing is what settles it, for good: a Hotspot issued
+  // through its maker can only be onboarded in full, one issued data-only only
+  // as data-only. The worker reads which modes are still open from the chain:
+  // both before the issue, one after, none when it couldn't tell. A worker from
+  // before data-only existed sends no list, and full is all it builds. Right
+  // after this session issues, the asset index may not have caught up, so the
+  // mode it issued as stands in.
   const makerPays = !!lookupData?.maker?.dc_sufficient;
-  const issuedVia = lookupData?.onchain?.issued_via;
-  const modeLock = issuedVia === 'data_only' ? 'data_only' : issuedVia === 'maker' ? 'full' : issuedMode;
-  // Only when the worker says it builds data-only: one that doesn't would take
-  // the request for a full, maker issue, which can't be undone.
-  const dataOnlyOffered = !!lookupData?.modes?.includes('data_only');
-  const needsChoice = !!lookupData && !makerPays && !modeLock && dataOnlyOffered;
-  const mode = modeLock ?? (dataOnlyOffered ? chosenMode : null) ?? (needsChoice ? null : 'full');
+  const openModes = issuedMode ? [issuedMode] : lookupData ? lookupData.modes ?? ['full'] : [];
+  // One open mode is the mode. With both open it is the owner's pick, except
+  // that a maker who pays makes full free to the owner, so there is nothing to
+  // pick. No mode means nothing can be issued or onboarded yet.
+  const mode = openModes.length === 1 ? openModes[0]
+    : openModes.includes(chosenMode) ? chosenMode
+    : makerPays && openModes.includes('full') ? 'full' : null;
+  const modeUnknown = !!lookupData && openModes.length === 0;
+  const isIssued = !!lookupData?.onchain?.issued || !!issuedMode;
 
   // In full mode a maker with enough DC pays everything; otherwise the wallet
   // pays the full fee. In data-only mode the wallet always pays.
   const walletPaysDc = mode === 'data_only' || !makerPays;
-  const requiredDc = dcFor(mode ?? 'full', fees);
+  const requiredDc = mode ? dcFor(mode, fees) : null;
 
-  // The wallet's DC balance, to catch a shortfall before anything is signed.
-  // Re-read (balanceNonce) after a top-up or when the worker reports a shortfall.
+  // The wallet's DC balance, read once it matters (the wallet is about to pay
+  // an onboard) so a shortfall shows before anything is signed. A hint: the
+  // worker checks again when the onboard is requested. Re-read (balanceNonce)
+  // after a top-up.
+  const wantDcBalance = step === 'location' && !!mode && walletPaysDc;
   useEffect(() => {
-    if (!walletPubkey || !connection) { setDcBalance(null); return; }
+    if (!wantDcBalance || !walletPubkey || !connection) { setDcBalance(null); return; }
     let cancelled = false;
     connection
       .getParsedTokenAccountsByOwner(walletPubkey, { mint: DC_MINT })
@@ -631,21 +645,25 @@ function OnboardPanel({ ble }) {
       })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [walletPubkey, connection, balanceNonce]);
+  }, [wantDcBalance, walletPubkey, connection, balanceNonce]);
 
-  const dcShort = !!mode && walletPaysDc && dcBalance != null && dcBalance < requiredDc;
+  const dcShort = wantDcBalance && dcBalance != null && dcBalance < requiredDc;
 
-  // A data-only transaction is the wallet's own (it pays the fee), so it goes out
-  // through the wallet with its preflight simulation on: one that would fail is
-  // refused before it costs anything. The maker's transactions arrive signed.
-  const send = async (txn) => {
-    if (mode !== 'data_only') return signAndBroadcast(txn, walletPubkey, sendTransaction, connection);
-    const feePayer = (txn.message.staticAccountKeys || txn.message.accountKeys)[0];
-    if (feePayer.toBase58() !== walletPubkey.toBase58()) {
-      throw new Error('The server returned a transaction this wallet does not pay for. Nothing was sent.');
+  // Sends what /issue or /onboard returned, in order; resolves with the last signature.
+  const sendAll = async (result) => {
+    // The worker names the mode it built. One from before data-only existed
+    // names none and builds full whatever was asked, and a full issue can't be
+    // undone: stop before anything is signed.
+    if ((result.mode ?? 'full') !== mode) {
+      throw new Error('The server built a different onboarding mode than the one selected. Nothing was sent. Reload the page and try again.');
     }
-    const sig = await sendTransaction(txn, connection);
-    await confirmAndVerify(connection, sig);
+    let sig = null;
+    for (const txB64 of result.transactions) {
+      const txn = VersionedTransaction.deserialize(Buffer.from(txB64, 'base64'));
+      // A data-only transaction is the wallet's own (it pays the fee), so it is
+      // simulated first: one that would fail is refused before it costs anything.
+      sig = await signAndBroadcast(txn, walletPubkey, sendTransaction, connection, { preflight: mode === 'data_only' });
+    }
     return sig;
   };
 
@@ -675,12 +693,7 @@ function OnboardPanel({ ble }) {
         return;
       }
 
-      let lastSig = null;
-      for (const txB64 of result.transactions) {
-        const txn = VersionedTransaction.deserialize(Buffer.from(txB64, 'base64'));
-        lastSig = await send(txn);
-      }
-      setTxSignature(lastSig);
+      setTxSignature(await sendAll(result));
       setIssuedMode(mode);
       setStep('location');
     } catch (err) {
@@ -696,7 +709,7 @@ function OnboardPanel({ ble }) {
 
   const handleOnboard = async () => {
     if (!walletPubkey || !ble.pubkey || !mode) return;
-    if (dcShort) { setShowDcModal(true); return; }
+    if (dcShort) { setTopUpDc(requiredDc - dcBalance); return; }
     if (!locationComplete) return;
     setLoading(true);
     setError(null);
@@ -718,28 +731,27 @@ function OnboardPanel({ ble }) {
           break;
         } catch (err) {
           if (err.code !== 'asset_not_indexed' || attempt >= 5) throw err;
-          await new Promise((r) => setTimeout(r, 3000));
+          await sleep(3000);
+          if (!mountedRef.current) return;
         }
       }
 
       if (result.already_onboarded) {
-        setStep('done');
+        // Onboarded elsewhere since the lookup. Read the chain again: whether it
+        // has a location decides where this goes next.
+        setLookupNonce((n) => n + 1);
         return;
       }
 
-      let lastSig = null;
-      for (const txB64 of result.transactions) {
-        const txn = VersionedTransaction.deserialize(Buffer.from(txB64, 'base64'));
-        lastSig = await send(txn);
-      }
-      setTxSignature(lastSig);
+      setTxSignature(await sendAll(result));
       setStep('done');
     } catch (err) {
       if (err.code === 'insufficient_dc') {
-        // The worker read a balance below the fee. Re-read ours so the cost card
-        // shows the shortfall and the button turns into the top-up.
-        setError({ kind: 'insufficient_dc', message: err.message });
-        setBalanceNonce((n) => n + 1);
+        // The worker's read of the wallet is the one that counts. Take its
+        // numbers and offer the difference.
+        const balance = Number(err.data.balance_dc);
+        setDcBalance(balance);
+        setTopUpDc(err.data.required_dc - balance);
       } else {
         setError(err.message);
       }
@@ -758,12 +770,23 @@ function OnboardPanel({ ble }) {
       </div>
 
       <div className="p-4 space-y-4">
-        {lookupError && <StatusBanner tone="warning" message={`Lookup: ${lookupError}`} />}
+        {lookupError && (
+          <div className="space-y-2">
+            <StatusBanner tone="warning" message={`Couldn't read this Hotspot's status: ${lookupError}`} />
+            <button
+              type="button"
+              onClick={() => setLookupNonce((n) => n + 1)}
+              disabled={lookupLoading}
+              className="rounded-lg border border-border px-3 py-1.5 text-sm text-content-secondary hover:border-accent disabled:opacity-50"
+            >
+              Try again
+            </button>
+          </div>
+        )}
         {typeof error === 'string' && <StatusBanner tone="error" message={error} />}
         {error?.kind === 'stale_firmware' && (
           <StaleFirmwareBanner maker={lookupData?.maker?.name} rawResponse={error.rawResponse} />
         )}
-        {error?.kind === 'insufficient_dc' && !dcShort && <StatusBanner tone="error" message={error.message} />}
 
         {/* Maker info card */}
         {lookupData?.maker && (
@@ -810,10 +833,28 @@ function OnboardPanel({ ble }) {
           </div>
         )}
 
+        {/* The worker couldn't tell how an issued Hotspot was issued (usually the asset index catching up) */}
+        {modeUnknown && step !== 'done' && step !== 'no_location' && (
+          <div className="space-y-2">
+            <StatusBanner
+              tone="warning"
+              message="Couldn't tell yet how this Hotspot was issued, which decides how it can be onboarded. This usually clears in a few seconds."
+            />
+            <button
+              type="button"
+              onClick={() => setLookupNonce((n) => n + 1)}
+              disabled={lookupLoading}
+              className="rounded-lg border border-border px-3 py-1.5 text-sm text-content-secondary hover:border-accent disabled:opacity-50"
+            >
+              Check again
+            </button>
+          </div>
+        )}
+
         {/* Mode cards — shown when the wallet pays: the maker can't cover DC, or the Hotspot is data-only */}
-        {lookupData && step !== 'done' && (!makerPays || mode === 'data_only') && (
+        {openModes.length > 0 && (step === 'issue' || step === 'location') && (!makerPays || mode === 'data_only') && (
           <div className="space-y-3">
-            {lookupData.maker?.name && !makerPays && (
+            {lookupData?.maker?.name && !makerPays && (
               <StatusBanner
                 tone="warning"
                 message={`This Hotspot's maker (${lookupData.maker.name}) does not have sufficient Data Credits to cover the onboarding fee. You will need to pay the DC cost from your own wallet.`}
@@ -825,20 +866,19 @@ function OnboardPanel({ ble }) {
                 { key: 'full', title: 'Full Onboard (PoC)', desc: 'Earns IOT rewards for wireless coverage.' },
                 { key: 'data_only', title: 'Data-Only', desc: 'Eligible for data transfer rewards only.' },
               ].map(({ key, title, desc }) => {
-                const lockedOut = !!modeLock && modeLock !== key;
-                const unavailable = lockedOut || (key === 'data_only' && !dataOnlyOffered);
+                const open = openModes.includes(key);
                 return (
                   <button
                     key={key}
                     type="button"
-                    disabled={unavailable}
+                    disabled={!open}
                     onClick={() => setChosenMode(key)}
                     className={`relative rounded-lg border p-4 text-left transition-all duration-150 space-y-1 ${
                       mode === key
                         ? 'border-accent bg-accent/10 scale-[1.02] shadow-sm'
-                        : unavailable
-                          ? 'border-border opacity-60 cursor-not-allowed'
-                          : 'border-border hover:border-accent'
+                        : open
+                          ? 'border-border hover:border-accent'
+                          : 'border-border opacity-60 cursor-not-allowed'
                     }`}
                   >
                     {mode === key && (
@@ -848,22 +888,22 @@ function OnboardPanel({ ble }) {
                     )}
                     <p className="text-sm font-medium text-content">{title}</p>
                     <p className="text-xs text-content-tertiary">
-                      {lockedOut ? MODE_LOCK_REASON[modeLock] : unavailable ? 'Not available right now.' : desc}
+                      {open ? desc : isIssued ? MODE_LOCK_REASON[openModes[0]] : 'Not available right now.'}
                     </p>
                     {/* No price on a mode that can't be had: it would promise a fee that isn't on offer. */}
-                    {!unavailable && (
+                    {open && (
                       <p className="pt-1 text-xs font-mono text-content-secondary">~{ONBOARD_SOL_COST} SOL + {formatDcCost(key, fees)}</p>
                     )}
                   </button>
                 );
               })}
             </div>
-            {needsChoice && !mode && (
+            {!mode && (
               <p className="text-xs text-content-secondary">
                 Pick a mode to continue. It is settled when the Hotspot is issued and can't be changed afterwards.
               </p>
             )}
-            {mode === 'data_only' && !modeLock && (
+            {mode === 'data_only' && !isIssued && (
               <StatusBanner
                 tone="warning"
                 message="Data-only is permanent. A Hotspot issued this way can't be onboarded in full later."
@@ -913,7 +953,7 @@ function OnboardPanel({ ble }) {
               </div>
             )}
             <p className="text-sm font-medium text-content">
-              {lookupData?.onchain?.onboarded ? 'Assert Location' : 'Step 3: Assert Location & Onboard'}
+              Step 3: Assert Location & Onboard
             </p>
             <p className="text-xs text-content-tertiary">
               Drag the map to position the pin. The highlighted hex is the H3 cell that will be asserted.
@@ -983,7 +1023,7 @@ function OnboardPanel({ ble }) {
               <p className="font-medium text-content">Onboarding costs</p>
               <div className="flex justify-between text-content-secondary">
                 <span>Mode</span>
-                <span className="font-mono">{!mode ? 'Pick a mode above' : mode === 'full' ? 'Full (PoC eligible)' : 'Data-Only'}</span>
+                <span className="font-mono">{!mode ? (modeUnknown ? 'Not known yet' : 'Pick a mode above') : mode === 'full' ? 'Full (PoC eligible)' : 'Data-Only'}</span>
               </div>
               <div className="flex justify-between text-content-secondary">
                 <span>Estimated cost</span>
@@ -1011,6 +1051,23 @@ function OnboardPanel({ ble }) {
                 {loading ? 'Onboarding...' : dcShort ? 'Top up Data Credits' : 'Onboard & Assert Location'}
               </button>
             </div>
+          </div>
+        )}
+
+        {/* Onboarded, no location: asserting one is an update, which another tool does */}
+        {step === 'no_location' && (
+          <div className="space-y-3">
+            <p className="text-sm font-medium text-content">Onboarded, without a location</p>
+            <p className="text-xs text-content-tertiary">
+              This Hotspot is already onboarded, so it can't be onboarded again. Its location is set as an update, with the wallet that owns it.
+            </p>
+            <a
+              href="/update-location"
+              className="inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white"
+            >
+              <MapPinIcon className="h-4 w-4 shrink-0" />
+              Open Update Hotspot Location
+            </a>
           </div>
         )}
 
@@ -1076,12 +1133,12 @@ function OnboardPanel({ ble }) {
         )}
       </div>
 
-      {showDcModal && (
+      {topUpDc != null && (
         <DcMintModal
-          defaultDcAmount={dcShort ? requiredDc - dcBalance : requiredDc}
-          onClose={() => setShowDcModal(false)}
+          defaultDcAmount={topUpDc}
+          onClose={() => setTopUpDc(null)}
           onSuccess={() => {
-            setShowDcModal(false);
+            setTopUpDc(null);
             setError(null);
             setBalanceNonce((n) => n + 1); // re-read DC so the gate clears
           }}

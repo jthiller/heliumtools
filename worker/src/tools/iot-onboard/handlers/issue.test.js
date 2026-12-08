@@ -16,16 +16,17 @@ const dataOnlyBody = (over = {}) => ({
   owner: FX.owner, gateway_pubkey: FX.gateway, add_gateway_txn: FX.base64, mode: "data_only", ...over,
 });
 
-/** The chain as a not-yet-issued Hotspot sees it, and a verifier that signs what it is sent. */
+/**
+ * The chain as a not-yet-issued Hotspot sees it, and a verifier that signs what
+ * it is sent. Returns the calls that left the RPC: only the verifier is
+ * expected, so anything else fails the test.
+ */
 function mockUnissued(t, { kta = null, verifier } = {}) {
   return mockFetch(t, {
     rpc: { getMultipleAccounts: accounts([kta, dataOnlyConfig()]), getLatestBlockhash: LATEST_BLOCKHASH },
     other: (url, init) => {
-      if (url === `${ECC_VERIFIER_URL}/verify`) {
-        return verifier ? verifier() : json({ transaction: JSON.parse(init.body).transaction });
-      }
-      // The onboarding server, for the full path.
-      return json({ data: { solanaTransactions: [[1, 2, 3]] } });
+      assert.equal(url, `${ECC_VERIFIER_URL}/verify`);
+      return verifier ? verifier() : json({ transaction: JSON.parse(init.body).transaction });
     },
   });
 }
@@ -36,7 +37,6 @@ test("data-only: the verifier gets the Hotspot's signature over the unsigned mes
   assert.equal(res.status, 200);
 
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].url, `${ECC_VERIFIER_URL}/verify`);
   assert.equal(calls[0].body.msg, FX.unsignedMsgHex);
   assert.equal(calls[0].body.signature, FX.signatureHex);
 
@@ -51,6 +51,7 @@ test("data-only: the verifier gets the Hotspot's signature over the unsigned mes
   assert.ok(keys[ixs[2].programIdIndex].equals(ENTITY_MANAGER));
   assert.deepEqual(Buffer.from(ixs[2].data.subarray(0, 8)), anchorDiscriminator("issue_data_only_entity_v0"));
   assert.equal(keys[0].toBase58(), FX.owner);
+  assert.equal(tx.message.recentBlockhash, LATEST_BLOCKHASH.value.blockhash);
 
   // Two signers: the owner (fee payer, writable) and the verifier (read-only).
   const { numRequiredSignatures, numReadonlySignedAccounts } = tx.message.header;
@@ -58,9 +59,10 @@ test("data-only: the verifier gets the Hotspot's signature over the unsigned mes
   assert.equal(numReadonlySignedAccounts, 1);
   assert.ok(keys[1].equals(ECC_VERIFIER));
 
-  // The page receives what the verifier returned.
+  // The page receives what the verifier returned, and which mode it is.
   assert.deepEqual(await res.json(), {
     already_issued: false,
+    mode: "data_only",
     transactions: [Buffer.from(calls[0].body.transaction, "hex").toString("base64")],
   });
 });
@@ -109,6 +111,13 @@ test("data-only: a verifier outage is a 500, not a signature problem", async (t)
   assert.equal((await res.json()).code, undefined);
 });
 
+test("data-only: an RPC error is a 500, and the verifier isn't asked", async (t) => {
+  const calls = mockFetch(t, { rpc: { getLatestBlockhash: LATEST_BLOCKHASH } }); // getMultipleAccounts errors
+  const res = await issue(dataOnlyBody());
+  assert.equal(res.status, 500);
+  assert.equal(calls.length, 0);
+});
+
 test("an unknown mode is refused", async (t) => {
   const calls = mockUnissued(t);
   const res = await issue(dataOnlyBody({ mode: "cheap" }));
@@ -116,13 +125,13 @@ test("an unknown mode is refused", async (t) => {
   assert.equal(calls.length, 0);
 });
 
-test("with no mode the issue goes to the onboarding server, as before", async (t) => {
+test("with no mode the issue goes to the onboarding server, and says it built full", async (t) => {
   const calls = mockFetch(t, {
     rpc: { getAccountInfo: { context: { slot: 1 }, value: null } },
     other: () => json({ data: { solanaTransactions: [[1, 2, 3]] } }),
   });
   const res = await issue({ owner: FX.owner, gateway_pubkey: FX.gateway, add_gateway_txn: FX.base64 });
-  assert.deepEqual(await res.json(), { already_issued: false, transactions: ["AQID"] });
+  assert.deepEqual(await res.json(), { already_issued: false, mode: "full", transactions: ["AQID"] });
   assert.equal(calls.length, 1);
   assert.match(calls[0].url, /onboarding\.dewi\.org\/api\/v3\/transactions\/create-hotspot$/);
   assert.deepEqual(calls[0].body, { transaction: FX.base64 });

@@ -2,12 +2,13 @@ import bs58 from "bs58";
 import { PublicKey } from "@solana/web3.js";
 import { jsonResponse } from "../../../lib/response.js";
 import {
-  keyToAssetKey, iotInfoKey, ataAddress, DC_MINT, DATA_ONLY_CONFIG_KEY, KTA_ASSET_OFFSET, fetchAsset,
+  keyToAssetKey, iotInfoKey, ataAddress, DC_MINT, DATA_ONLY_CONFIG_KEY, IOT_INFO_LOCATION_OFFSET,
+  fetchAsset, parseIotInfo, rpcConnection,
 } from "../../../lib/helium-solana.js";
 import { fetchAccount } from "../../hotspot-claimer/services/common.js";
 import { getOnboardFees } from "../services/fees.js";
-import { ONBOARDING_API_BASE } from "../config.js";
-import { parseDataOnlyConfig, isDataOnlyAsset } from "../services/dataOnly.js";
+import { ONBOARDING_API_BASE, ONBOARD_MODES } from "../config.js";
+import { parseDataOnlyConfig, isDataOnlyAsset, assetIdOf } from "../services/dataOnly.js";
 
 /**
  * POST /lookup
@@ -15,8 +16,9 @@ import { parseDataOnlyConfig, isDataOnlyAsset } from "../services/dataOnly.js";
  *
  * 1. Query the Helium onboarding server for maker info
  * 2. Check maker DC balance on-chain
- * 3. Check keyToAsset + iotInfo for on-chain status
- * 4. Return combined result
+ * 3. Check keyToAsset + iotInfo for on-chain status, and from it which onboard
+ *    modes are still open to this Hotspot
+ * 4. Return combined result: { maker, onchain, modes, fees }
  */
 export async function handleLookup(request, env) {
   let body;
@@ -33,9 +35,12 @@ export async function handleLookup(request, env) {
 
   try {
     // Run onboarding server lookup, on-chain checks, and fee fetch in parallel
-    const [makerResult, onchainResult, fees] = await Promise.all([
+    const [makerResult, status, fees] = await Promise.all([
       onboarding_key ? fetchMakerInfo(onboarding_key, env) : null,
-      gateway_pubkey ? fetchOnchainStatus(gateway_pubkey, env) : null,
+      // Without the Hotspot's key nothing on chain can be read, so no mode is known.
+      gateway_pubkey
+        ? fetchOnchainStatus(gateway_pubkey, env)
+        : { onchain: { issued: false, onboarded: false, has_location: false }, modes: [] },
       getOnboardFees(env),
     ]);
 
@@ -49,11 +54,11 @@ export async function handleLookup(request, env) {
 
     return jsonResponse({
       maker: makerResult,
-      onchain: onchainResult || { issued: false, onboarded: false, has_location: false, issued_via: null },
-      // What /issue and /onboard accept as `mode`. The page offers data-only only
-      // when it sees it here, so a page ahead of its worker can't ask for a mode
-      // the worker would ignore.
-      modes: ["full", "data_only"],
+      onchain: status.onchain,
+      // The page offers only what is listed here. A Worker from before data-only
+      // existed sends no list at all, which the page reads as full only: it
+      // would take a data-only request for a full, maker issue.
+      modes: status.modes,
       fees,
     });
   } catch (err) {
@@ -115,39 +120,47 @@ async function fetchMakerInfo(onboardingKey, env) {
   }
 }
 
+/**
+ * The Hotspot's on-chain state, and the onboard modes still open to it.
+ *
+ * How a Hotspot is issued fixes how it can be onboarded, for good, so the
+ * modes are: both before it is issued, one after, and none when that one
+ * can't be read (an asset minted seconds ago that the asset index doesn't
+ * have yet, or the index failing). "None" means "ask again", never "full".
+ */
 async function fetchOnchainStatus(gatewayPubkey, env) {
-  const [ktaAccount, iotAccount] = await Promise.all([
-    fetchAccount(env, keyToAssetKey(gatewayPubkey)),
-    fetchAccount(env, iotInfoKey(gatewayPubkey)),
+  // One batched read: an RPC error fails the lookup rather than reading as a
+  // Hotspot that was never issued.
+  const [ktaAccount, iotAccount, configAccount] = await rpcConnection(env.SOLANA_RPC_URL).getMultipleAccountsInfo([
+    keyToAssetKey(gatewayPubkey),
+    iotInfoKey(gatewayPubkey),
+    DATA_ONLY_CONFIG_KEY,
   ]);
 
   const issued = !!ktaAccount;
   const onboarded = !!iotAccount;
-  // IotHotspotInfoV0: discriminator(8) + asset(32) + bump_seed(1) + location(Option<u64>)
-  const has_location = onboarded && iotAccount[41] === 1;
+  const has_location = onboarded && iotAccount.data[IOT_INFO_LOCATION_OFFSET] === 1;
 
-  // How it was issued decides how it can be onboarded, and can't be changed.
-  // Only matters while the onboard is still ahead.
-  const issued_via = issued && !onboarded ? await issuedVia(ktaAccount, env) : null;
+  let modes;
+  if (!issued) {
+    modes = ONBOARD_MODES;
+  } else if (onboarded) {
+    modes = [parseIotInfo(iotAccount.data).is_full_hotspot ? "full" : "data_only"];
+  } else {
+    modes = await issuedMode(ktaAccount.data, configAccount?.data, env);
+  }
 
-  return { issued, onboarded, has_location, issued_via };
+  return { onchain: { issued, onboarded, has_location }, modes };
 }
 
-/**
- * "data_only" when the Hotspot's asset is in the DAO's data-only collection,
- * "maker" when it is in any other (a maker's). null when that can't be read,
- * e.g. an asset minted seconds ago that the asset index doesn't have yet.
- */
-async function issuedVia(ktaAccount, env) {
+/** ["data_only"] for an asset in the DAO's data-only collection, ["full"] for one in any other (a maker's), [] when it can't be read. */
+async function issuedMode(keyToAssetData, configData, env) {
+  if (!configData) return [];
   try {
-    const assetId = new PublicKey(ktaAccount.subarray(KTA_ASSET_OFFSET, KTA_ASSET_OFFSET + 32)).toBase58();
-    const [configAccount, asset] = await Promise.all([
-      fetchAccount(env, DATA_ONLY_CONFIG_KEY),
-      fetchAsset(env.SOLANA_RPC_URL, assetId),
-    ]);
-    if (!configAccount || !asset) return null;
-    return isDataOnlyAsset(asset, parseDataOnlyConfig(configAccount)) ? "data_only" : "maker";
+    const asset = await fetchAsset(env.SOLANA_RPC_URL, assetIdOf(keyToAssetData));
+    if (!asset) return [];
+    return [isDataOnlyAsset(asset, parseDataOnlyConfig(configData)) ? "data_only" : "full"];
   } catch {
-    return null;
+    return [];
   }
 }

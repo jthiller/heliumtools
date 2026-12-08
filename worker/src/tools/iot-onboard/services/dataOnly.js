@@ -14,17 +14,18 @@ import {
   ECC_VERIFIER_URL,
   CONFIG_COLLECTION_OFFSET,
   CONFIG_MERKLE_OFFSET,
+  KTA_ASSET_OFFSET,
   buildIssueInstruction,
   buildOnboardInstruction,
   fetchAsset,
   fetchAssetProof,
   getCanopyDepth,
-  rpcConnection,
+  isDasNotFound,
 } from "../../../lib/helium-solana.js";
 
 /** A refusal the caller should pass on as-is: HTTP status, stable code, message. */
 export class DataOnlyError extends Error {
-  constructor(message, { status = 400, code } = {}) {
+  constructor(message, { status, code }) {
     super(message);
     this.name = "DataOnlyError";
     this.status = status;
@@ -40,24 +41,28 @@ export function parseDataOnlyConfig(data) {
   };
 }
 
+/** The asset id a KeyToAssetV0 account points at, base58. */
+export function assetIdOf(keyToAssetData) {
+  return new PublicKey(keyToAssetData.subarray(KTA_ASSET_OFFSET, KTA_ASSET_OFFSET + 32)).toBase58();
+}
+
 /** Whether a DAS asset was minted into the data-only collection. */
 export function isDataOnlyAsset(asset, config) {
   const collection = asset?.grouping?.find((g) => g.group_key === "collection")?.group_value;
   return collection === config.collection.toBase58();
 }
 
-// The ECC verifier signs exactly [compute unit limit, compute unit price, issue]
-// and nothing else, so this prefix is part of the contract, not tuning.
-const computeBudget = () => [
-  ComputeBudgetProgram.setComputeUnitLimit({ units: 300_000 }),
-  ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 1 }),
-];
-
 function serialize(owner, blockhash, instruction) {
   const message = new TransactionMessage({
     payerKey: owner,
     recentBlockhash: blockhash,
-    instructions: [...computeBudget(), instruction],
+    // The ECC verifier signs exactly [compute unit limit, compute unit price,
+    // issue] and nothing else, so this prefix is part of the contract, not tuning.
+    instructions: [
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 300_000 }),
+      ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 1 }),
+      instruction,
+    ],
   }).compileToLegacyMessage();
   return Buffer.from(new VersionedTransaction(message).serialize());
 }
@@ -66,16 +71,15 @@ function serialize(owner, blockhash, instruction) {
  * The issue transaction, co-signed by the ECC verifier, as base64. The wallet
  * (`owner`) is fee payer and recipient, and still has to sign.
  *
- * @param {object} env
  * @param {object} args
  * @param {PublicKey} args.owner
  * @param {string} args.gateway Hotspot's Helium address (base58)
  * @param {Buffer} args.unsignedMsg bytes the Hotspot signed (decodeAddGateway)
  * @param {Buffer} args.gatewaySignature
  * @param {{collection: PublicKey, merkleTree: PublicKey}} args.config
+ * @param {string} args.blockhash a recent blockhash
  */
-export async function buildDataOnlyIssueTransaction(env, { owner, gateway, unsignedMsg, gatewaySignature, config }) {
-  const { blockhash } = await rpcConnection(env.SOLANA_RPC_URL).getLatestBlockhash();
+export async function buildDataOnlyIssueTransaction({ owner, gateway, unsignedMsg, gatewaySignature, config, blockhash }) {
   const wire = serialize(owner, blockhash, buildIssueInstruction(owner, gateway, config.merkleTree, config.collection));
 
   const res = await fetch(`${ECC_VERIFIER_URL}/verify`, {
@@ -102,32 +106,48 @@ export async function buildDataOnlyIssueTransaction(env, { owner, gateway, unsig
   return Buffer.from(signedHex, "hex").toString("base64");
 }
 
+const notIndexed = () =>
+  new DataOnlyError("The new Hotspot isn't indexed yet. Wait a few seconds and try again.", {
+    status: 409,
+    code: "asset_not_indexed",
+  });
+
+/** A Hotspot issued seconds ago exists on chain before the asset index has it. */
+const asNotIndexed = (err) => {
+  throw isDasNotFound(err) ? notIndexed() : err;
+};
+
+// A tree's depth, buffer size and account size are fixed when it is created,
+// and a rotated tree is a new address, so its canopy depth never goes stale.
+// Remembering it spares downloading the whole tree account (megabytes, for a
+// deep canopy) on every onboard.
+const canopyDepthByTree = new Map();
+
+async function canopyDepthOf(connection, merkleTree) {
+  const key = merkleTree.toBase58();
+  if (!canopyDepthByTree.has(key)) {
+    const account = await connection.getAccountInfo(merkleTree);
+    if (!account) throw new Error("Merkle tree account not found");
+    canopyDepthByTree.set(key, getCanopyDepth(account.data));
+  }
+  return canopyDepthByTree.get(key);
+}
+
 /**
  * The data-only onboard transaction, unsigned, as base64. The wallet (`owner`)
  * is fee payer, DC payer and Hotspot owner.
  *
- * Refuses, before building, the three states the program would reject: an
- * asset DAS hasn't indexed yet, one that isn't in the data-only tree, and one
- * the wallet doesn't own.
+ * Refuses, before building, the states the program would reject: an asset DAS
+ * hasn't indexed yet, one that isn't in the data-only tree, and one the wallet
+ * doesn't own. The proof is only fetched once those have passed.
+ *
+ * @param {import("@solana/web3.js").Connection} connection
+ * @param {string} rpcUrl the same RPC, for the DAS calls
  */
-export async function buildDataOnlyOnboardTransaction(env, { owner, gateway, assetId, config, location, elevation, gain }) {
-  const rpcUrl = env.SOLANA_RPC_URL;
-  const connection = rpcConnection(rpcUrl);
-
-  let asset;
-  let proof;
-  try {
-    [asset, proof] = await Promise.all([fetchAsset(rpcUrl, assetId), fetchAssetProof(rpcUrl, assetId)]);
-  } catch (err) {
-    // A Hotspot issued seconds ago exists on chain before the asset index has it.
-    if (/not found/i.test(err.message)) {
-      throw new DataOnlyError("The new Hotspot isn't indexed yet. Wait a few seconds and try again.", {
-        status: 409,
-        code: "asset_not_indexed",
-      });
-    }
-    throw err;
-  }
+export async function buildDataOnlyOnboardTransaction(connection, rpcUrl, { owner, gateway, assetId, config, location, elevation, gain }) {
+  const asset = await fetchAsset(rpcUrl, assetId).catch(asNotIndexed);
+  // A null or ownerless result is the same not-yet-indexed window.
+  if (!asset?.ownership?.owner) throw notIndexed();
 
   if (!isDataOnlyAsset(asset, config)) {
     throw new DataOnlyError("This Hotspot was issued through its maker, so it can only be onboarded in full.", {
@@ -142,18 +162,18 @@ export async function buildDataOnlyOnboardTransaction(env, { owner, gateway, ass
       { status: 409, code: "stale_data_only_tree" },
     );
   }
-  if (asset.ownership?.owner !== owner.toBase58()) {
+  if (asset.ownership.owner !== owner.toBase58()) {
     throw new DataOnlyError("The connected wallet doesn't own this Hotspot.", { status: 403, code: "not_owner" });
   }
 
-  const [{ blockhash }, treeAccount] = await Promise.all([
+  const [proof, { blockhash }, canopyDepth] = await Promise.all([
+    fetchAssetProof(rpcUrl, assetId).catch(asNotIndexed),
     connection.getLatestBlockhash(),
-    connection.getAccountInfo(config.merkleTree),
+    canopyDepthOf(connection, config.merkleTree),
   ]);
-  if (!treeAccount) throw new Error("Merkle tree account not found");
 
   const instruction = buildOnboardInstruction(
-    owner, gateway, config.merkleTree, asset, proof, getCanopyDepth(treeAccount.data),
+    owner, gateway, config.merkleTree, asset, proof, canopyDepth,
     { location, elevation, gain },
   );
   return serialize(owner, blockhash, instruction).toString("base64");

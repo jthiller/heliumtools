@@ -24,15 +24,19 @@ export async function lookupHotspot(onboardingKey, gatewayPubkey) {
   return data;
 }
 
-/** An Error carrying the worker's `code` (e.g. "insufficient_dc", "asset_not_indexed"). */
+/**
+ * An Error carrying the worker's `code` (e.g. "insufficient_dc",
+ * "asset_not_indexed") and the response body as `data`.
+ */
 function apiError(res, data) {
   const err = new Error(data?.error || `Server returned ${res.status}`);
-  if (data?.code) err.code = data.code;
+  err.code = data?.code;
+  err.data = data;
   return err;
 }
 
 /** @param {"full"|"data_only"} mode how to issue; permanent for the Hotspot */
-export async function requestIssue(owner, gatewayPubkey, addGatewayTxn, mode = "full") {
+export async function requestIssue(owner, gatewayPubkey, addGatewayTxn, mode) {
   const res = await fetch(`${API_BASE}/issue`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -49,7 +53,7 @@ export async function requestIssue(owner, gatewayPubkey, addGatewayTxn, mode = "
 }
 
 /** `mode` has to match how the Hotspot was issued. */
-export async function requestOnboard(owner, gatewayPubkey, { mode = "full", location, elevation, gain, user_pays }) {
+export async function requestOnboard(owner, gatewayPubkey, { mode, location, elevation, gain, user_pays }) {
   const res = await fetch(`${API_BASE}/onboard`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

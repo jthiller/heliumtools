@@ -1,8 +1,8 @@
 import { PublicKey } from "@solana/web3.js";
 import { jsonResponse } from "../../../lib/response.js";
-import { keyToAssetKey, DATA_ONLY_CONFIG_KEY } from "../../../lib/helium-solana.js";
-import { fetchAccount, fetchMultipleAccounts } from "../../hotspot-claimer/services/common.js";
-import { ONBOARDING_API_BASE } from "../config.js";
+import { keyToAssetKey, DATA_ONLY_CONFIG_KEY, rpcConnection } from "../../../lib/helium-solana.js";
+import { fetchAccount } from "../../hotspot-claimer/services/common.js";
+import { ONBOARDING_API_BASE, ONBOARD_MODES } from "../config.js";
 import { decodeAddGateway } from "../services/addGateway.js";
 import { DataOnlyError, parseDataOnlyConfig, buildDataOnlyIssueTransaction } from "../services/dataOnly.js";
 
@@ -17,6 +17,9 @@ import { DataOnlyError, parseDataOnlyConfig, buildDataOnlyIssueTransaction } fro
  * Hotspot into its maker's collection. "data_only" builds the issue here
  * (issue_data_only_entity_v0, paid by the owner) and has the ECC verifier
  * co-sign it against the same BLE signature; the owner still has to sign.
+ *
+ * A response that carries transactions also carries the `mode` they were built
+ * for, so a page can tell it got what it asked for before anyone signs.
  */
 export async function handleIssue(request, env) {
   let body;
@@ -27,7 +30,7 @@ export async function handleIssue(request, env) {
   }
 
   const { owner: ownerStr, gateway_pubkey, add_gateway_txn, mode = "full" } = body;
-  if (mode !== "full" && mode !== "data_only") return jsonResponse({ error: "Invalid mode" }, 400);
+  if (!ONBOARD_MODES.includes(mode)) return jsonResponse({ error: "Invalid mode" }, 400);
   if (!ownerStr) return jsonResponse({ error: "Missing owner address" }, 400);
   if (!gateway_pubkey) return jsonResponse({ error: "Missing gateway_pubkey" }, 400);
   if (!add_gateway_txn) {
@@ -41,9 +44,9 @@ export async function handleIssue(request, env) {
     return jsonResponse({ error: "Invalid owner address" }, 400);
   }
 
-  if (mode === "data_only") return issueDataOnly(env, { ownerPubkey, gateway_pubkey, add_gateway_txn });
-
   try {
+    if (mode === "data_only") return await issueDataOnly(env, { ownerPubkey, gateway_pubkey, add_gateway_txn });
+
     // Short-circuit if already issued
     const ktaAccount = await fetchAccount(env, keyToAssetKey(gateway_pubkey));
     if (ktaAccount) {
@@ -85,9 +88,11 @@ export async function handleIssue(request, env) {
 
     return jsonResponse({
       already_issued: false,
+      mode: "full",
       transactions,
     });
   } catch (err) {
+    if (err instanceof DataOnlyError) return jsonResponse({ error: err.message, code: err.code }, err.status);
     console.error("Issue error:", err.message, err.stack);
     return jsonResponse({ error: "Failed to build issue transaction" }, 500);
   }
@@ -113,25 +118,21 @@ async function issueDataOnly(env, { ownerPubkey, gateway_pubkey, add_gateway_txn
     return jsonResponse({ error: "The Hotspot signed for a different wallet. Issue again with the connected wallet." }, 400);
   }
 
-  try {
-    const [ktaAccount, configAccount] = await fetchMultipleAccounts(env, [
-      keyToAssetKey(gateway_pubkey),
-      DATA_ONLY_CONFIG_KEY,
-    ]);
-    if (ktaAccount) return jsonResponse({ already_issued: true });
-    if (!configAccount) throw new Error("DataOnlyConfig account not found");
+  const connection = rpcConnection(env.SOLANA_RPC_URL);
+  const [[ktaAccount, configAccount], { blockhash }] = await Promise.all([
+    connection.getMultipleAccountsInfo([keyToAssetKey(gateway_pubkey), DATA_ONLY_CONFIG_KEY]),
+    connection.getLatestBlockhash(),
+  ]);
+  if (ktaAccount) return jsonResponse({ already_issued: true });
+  if (!configAccount) throw new Error("DataOnlyConfig account not found");
 
-    const transaction = await buildDataOnlyIssueTransaction(env, {
-      owner: ownerPubkey,
-      gateway: gateway_pubkey,
-      unsignedMsg: signed.unsignedMsg,
-      gatewaySignature: signed.gatewaySignature,
-      config: parseDataOnlyConfig(configAccount),
-    });
-    return jsonResponse({ already_issued: false, transactions: [transaction] });
-  } catch (err) {
-    if (err instanceof DataOnlyError) return jsonResponse({ error: err.message, code: err.code }, err.status);
-    console.error("Data-only issue error:", err.message, err.stack);
-    return jsonResponse({ error: "Failed to build issue transaction" }, 500);
-  }
+  const transaction = await buildDataOnlyIssueTransaction({
+    owner: ownerPubkey,
+    gateway: gateway_pubkey,
+    unsignedMsg: signed.unsignedMsg,
+    gatewaySignature: signed.gatewaySignature,
+    config: parseDataOnlyConfig(configAccount.data),
+    blockhash,
+  });
+  return jsonResponse({ already_issued: false, mode: "data_only", transactions: [transaction] });
 }

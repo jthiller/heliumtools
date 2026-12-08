@@ -34,22 +34,50 @@ async function waitForConfirmation(connection, signature) {
   }
 }
 
+// Log lines the runtime writes around every program call, as opposed to what a
+// program says for itself.
+const INVOKE = /^Program \S+ invoke \[\d+\]$/;
+const SUCCESS = /^Program \S+ success$/;
+const FAILED = /^Program \S+ failed: /;
+const BOOKKEEPING = /^Program \S+ consumed \d+ of \d+ compute units$|^Program log: Instruction: |^Program (return|data): /;
+
 /**
- * The most telling line of a failed transaction's logs. A failure inside a
- * nested call is logged once by the program that hit it ("Program log: Error:
- * insufficient funds", or an AnchorError) and then once per caller as a bare
- * "Program <id> failed: custom program error: 0x1". The last of those names
- * only the outermost program, so the program's own message goes first when
- * there is one.
+ * Why a transaction failed, from its logs. A failure inside a nested call is
+ * logged once by the program that hit it and then once per caller, each as a
+ * bare "Program <id> failed: custom program error: 0x1". The last of those
+ * names only the outermost program, and the code alone can't tell a Data
+ * Credit shortfall from a SOL one (both are 0x1). So this finds the innermost
+ * call that failed and leads with the last thing it logged itself, whatever
+ * its format: "insufficient funds", an AnchorError, the System Program's
+ * "Transfer: insufficient lamports 5, need 10".
+ *
+ * Returns undefined when the logs name no failure at all.
  */
 export function failureReason(logs) {
-  let outer;
-  for (let i = logs.length - 1; i >= 0; i--) {
-    if (/error|fail/i.test(logs[i])) { outer = logs[i]; break; }
+  // Walk the call stack the logs describe, keeping what each open call has
+  // said, up to the first "failed" line: that call is the innermost failure.
+  const said = [];
+  let cause;
+  let outermost;
+  for (const line of logs) {
+    if (INVOKE.test(line)) said.push(undefined);
+    else if (SUCCESS.test(line)) said.pop();
+    else if (FAILED.test(line)) {
+      if (!outermost) cause = said[said.length - 1];
+      outermost = line;
+      said.pop();
+    } else if (said.length && !BOOKKEEPING.test(line)) said[said.length - 1] = line;
   }
-  const own = logs.find((l) => /^Program log: (Error|AnchorError)\b/.test(l));
-  if (!own || own === outer) return outer;
-  return `${own.replace(/^Program log: (Error: )?/, "")} (${outer})`;
+
+  if (!outermost) {
+    // No call failed in the usual shape; fall back to anything that reads like an error.
+    for (let i = logs.length - 1; i >= 0; i--) {
+      if (/error|fail/i.test(logs[i])) return logs[i];
+    }
+    return undefined;
+  }
+  if (!cause) return outermost;
+  return `${cause.replace(/^Program log: (Error: )?/, "")} (${outermost})`;
 }
 
 /**
@@ -94,8 +122,12 @@ export async function confirmAndVerify(connection, signature) {
  * connected wallet is among the required signers it signs via the wallet
  * adapter; otherwise the transaction is already fully signed (e.g. maker-paid)
  * and is broadcast raw. Returns the signature once confirmed.
+ *
+ * `preflight: true` has a wallet-signed transaction simulated before it is
+ * sent, so one that would fail is refused before it costs a fee; the refusal
+ * is reported the way an on-chain failure is.
  */
-export async function signAndBroadcast(txn, walletPubkey, sendTransaction, connection) {
+export async function signAndBroadcast(txn, walletPubkey, sendTransaction, connection, { preflight = false } = {}) {
   const msg = txn.message;
   const staticKeys = msg.staticAccountKeys || msg.accountKeys || [];
   const numSigners = msg.header?.numRequiredSignatures ?? txn.signatures.length;
@@ -106,7 +138,15 @@ export async function signAndBroadcast(txn, walletPubkey, sendTransaction, conne
   let sig;
   if (walletIsSigner) {
     // Wallet must sign — use the wallet adapter
-    sig = await sendTransaction(txn, connection, { skipPreflight: true });
+    try {
+      sig = await sendTransaction(txn, connection, { skipPreflight: !preflight });
+    } catch (err) {
+      // A failed simulation carries the logs; wallet adapters wrap the original error.
+      const logs = err?.logs ?? err?.error?.logs;
+      const reason = Array.isArray(logs) ? failureReason(logs) : undefined;
+      if (reason) throw new Error(`Transaction would fail: ${reason}`);
+      throw err;
+    }
   } else {
     // Transaction is already fully signed (e.g., maker-paid) — broadcast directly
     sig = await connection.sendRawTransaction(txn.serialize(), { skipPreflight: true });

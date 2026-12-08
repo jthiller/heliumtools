@@ -5,7 +5,7 @@ import { handleOnboard } from "./onboard.js";
 import { ENTITY_MANAGER, anchorDiscriminator } from "../../../lib/helium-solana.js";
 import {
   ADD_GATEWAY, env, mockFetch, accounts, accountInfo, json, tokenAccount, keyToAsset, dataOnlyConfig,
-  merkleTreeAccount, dasAsset, DAS_PROOF, LATEST_BLOCKHASH, MAKER_COLLECTION, MAKER_TREE, key,
+  iotInfo, merkleTreeAccount, dasAsset, DAS_PROOF, LATEST_BLOCKHASH, MAKER_COLLECTION, MAKER_TREE, key,
 } from "../test/fixtures.js";
 
 // Throwaway keys: nobody's wallet, and no real Hotspot.
@@ -58,7 +58,7 @@ test("a wallet holding exactly the fee goes through, as the payer", async (t) =>
   const built = mockFull(t, [ISSUED, null, tokenAccount(1_100_000)]);
   const res = await onboard({ owner: OWNER, gateway_pubkey: GATEWAY, user_pays: true, location: LOCATION, elevation: 5, gain: 12 });
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { already_onboarded: false, transactions: ["AQID"] });
+  assert.deepEqual(await res.json(), { already_onboarded: false, mode: "full", transactions: ["AQID"] });
   assert.deepEqual(built.map((c) => c.body), [{
     entityKey: GATEWAY,
     payer: OWNER,
@@ -66,6 +66,21 @@ test("a wallet holding exactly the fee goes through, as the payer", async (t) =>
     elevation: 5,
     gain: 12,
   }]);
+});
+
+test("the DC balance is read at confirmed, where a top-up lands first", async (t) => {
+  let commitment;
+  mockFetch(t, {
+    rpc: {
+      getMultipleAccounts: ([, config]) => {
+        commitment = config?.commitment;
+        return accounts([ISSUED, null, tokenAccount(1_100_000)]);
+      },
+    },
+    other: () => json({ data: { solanaTransactions: [[1, 2, 3]] } }),
+  });
+  await onboard({ owner: OWNER, gateway_pubkey: GATEWAY, user_pays: true, location: LOCATION });
+  assert.equal(commitment, "confirmed");
 });
 
 test("without a location only the base fee is needed", async (t) => {
@@ -103,6 +118,26 @@ test("a Hotspot that isn't issued yet is still refused first", async (t) => {
   assert.match((await res.json()).error, /not yet issued/);
 });
 
+test("an onboarded Hotspot never gets another onboard, whatever is asked", async (t) => {
+  // Both onboard instructions create the IoT info account, so a second one can
+  // only fail on chain. Neither a location nor a short wallet changes the answer.
+  for (const body of [
+    { location: LOCATION, elevation: 5, gain: 12 },
+    { user_pays: true, location: LOCATION },
+    { mode: "data_only", location: LOCATION },
+    {},
+  ]) {
+    const built = mockFull(t, [ISSUED, iotInfo(), null, dataOnlyConfig()]);
+    const res = await onboard({ owner: OWNER, gateway_pubkey: GATEWAY, ...body });
+    assert.deepEqual(await res.json(), { already_onboarded: true, has_location: false }, JSON.stringify(body));
+    assert.equal(built.length, 0, JSON.stringify(body));
+  }
+
+  mockFull(t, [ISSUED, iotInfo({ location: true }), null]);
+  const res = await onboard({ owner: OWNER, gateway_pubkey: GATEWAY, location: LOCATION });
+  assert.deepEqual(await res.json(), { already_onboarded: true, has_location: true });
+});
+
 test("an unknown mode is refused", async (t) => {
   const built = mockFull(t, [ISSUED, null, tokenAccount(5_000_000)]);
   const res = await onboard({ owner: OWNER, gateway_pubkey: GATEWAY, mode: "cheap", location: LOCATION });
@@ -114,21 +149,22 @@ test("an unknown mode is refused", async (t) => {
 
 /**
  * The chain for a data-only onboard: the batched read [keyToAsset, iotInfo,
- * DC account, DataOnlyConfig], the asset index, and the merkle tree. Any call
- * that leaves the RPC (the onboarding server) is recorded and fails the test's
- * expectation that data-only never touches it.
+ * DC account, DataOnlyConfig], the asset index, and the merkle tree. Nothing
+ * but the RPC is mocked, so a call to the onboarding server fails the test.
+ * Returns how many times the proof and the tree account were read.
  */
-function mockDataOnly(t, { dc = 100_000, iot = null, asset = dasAsset({ owner: OWNER }), assetError } = {}) {
-  return mockFetch(t, {
+function mockDataOnly(t, { dc = 100_000, tree, asset = dasAsset({ owner: OWNER, tree }), assetError, proofError } = {}) {
+  const reads = { proof: 0, tree: 0 };
+  mockFetch(t, {
     rpc: {
-      getMultipleAccounts: accounts([keyToAsset(), iot, dc === null ? null : tokenAccount(dc), dataOnlyConfig()]),
+      getMultipleAccounts: accounts([keyToAsset(), null, tokenAccount(dc), dataOnlyConfig(tree)]),
       getAsset: assetError ? new Error(assetError) : asset,
-      getAssetProof: DAS_PROOF,
+      getAssetProof: () => { reads.proof++; return proofError ? new Error(proofError) : DAS_PROOF; },
       getLatestBlockhash: LATEST_BLOCKHASH,
-      getAccountInfo: accountInfo(merkleTreeAccount()),
+      getAccountInfo: () => { reads.tree++; return accountInfo(merkleTreeAccount()); },
     },
-    other: () => json({ data: { solanaTransactions: [[9, 9, 9]] } }),
   });
+  return reads;
 }
 
 const dataOnlyBody = (over = {}) => ({
@@ -136,13 +172,13 @@ const dataOnlyBody = (over = {}) => ({
 });
 
 test("data-only: builds the data-only onboard here, paid and signed by the owner alone", async (t) => {
-  const external = mockDataOnly(t);
+  mockDataOnly(t);
   const res = await onboard(dataOnlyBody());
   assert.equal(res.status, 200);
   const body = await res.json();
   assert.equal(body.already_onboarded, false);
+  assert.equal(body.mode, "data_only");
   assert.equal(body.transactions.length, 1);
-  assert.equal(external.length, 0); // never the onboarding server
 
   const tx = VersionedTransaction.deserialize(Buffer.from(body.transactions[0], "base64"));
   const keys = tx.message.staticAccountKeys;
@@ -163,7 +199,7 @@ test("data-only: builds the data-only onboard here, paid and signed by the owner
 });
 
 test("data-only: the owner always pays, at the data-only fee", async (t) => {
-  const external = mockDataOnly(t, { dc: 99_999 });
+  const reads = mockDataOnly(t, { dc: 99_999 });
   const res = await onboard(dataOnlyBody({ user_pays: false }));
   assert.equal(res.status, 400);
   assert.deepEqual(await res.json(), {
@@ -172,16 +208,17 @@ test("data-only: the owner always pays, at the data-only fee", async (t) => {
     required_dc: 100_000,
     balance_dc: "99999",
   });
-  assert.equal(external.length, 0);
+  assert.equal(reads.proof, 0);
 });
 
-test("data-only: a maker-issued Hotspot is refused", async (t) => {
-  mockDataOnly(t, { asset: dasAsset({ owner: OWNER, collection: MAKER_COLLECTION, tree: MAKER_TREE }) });
+test("data-only: a maker-issued Hotspot is refused, before its proof is fetched", async (t) => {
+  const reads = mockDataOnly(t, { asset: dasAsset({ owner: OWNER, collection: MAKER_COLLECTION, tree: MAKER_TREE }) });
   const res = await onboard(dataOnlyBody());
   assert.equal(res.status, 409);
   const body = await res.json();
   assert.equal(body.code, "not_data_only");
   assert.equal(body.transactions, undefined);
+  assert.equal(reads.proof, 0);
 });
 
 test("data-only: a Hotspot in an earlier data-only tree is refused", async (t) => {
@@ -199,10 +236,19 @@ test("data-only: a Hotspot the wallet doesn't own is refused", async (t) => {
 });
 
 test("data-only: an asset the index doesn't have yet is a retryable 409", async (t) => {
-  mockDataOnly(t, { assetError: "Asset Not Found" });
-  const res = await onboard(dataOnlyBody());
-  assert.equal(res.status, 409);
-  assert.equal((await res.json()).code, "asset_not_indexed");
+  for (const mock of [
+    { assetError: "Asset Not Found" },
+    { assetError: "Database Error: RecordNotFound" },
+    { asset: null },
+    { asset: { id: "x", ownership: {} } }, // indexed, owner not filled in yet
+    { proofError: "Asset Proof Not Found" },
+  ]) {
+    const reads = mockDataOnly(t, mock);
+    const res = await onboard(dataOnlyBody());
+    assert.equal(res.status, 409, JSON.stringify(mock));
+    assert.equal((await res.json()).code, "asset_not_indexed", JSON.stringify(mock));
+    assert.equal(reads.proof, mock.proofError ? 1 : 0, JSON.stringify(mock));
+  }
 });
 
 test("data-only: any other asset index failure is a 500", async (t) => {
@@ -212,8 +258,13 @@ test("data-only: any other asset index failure is a 500", async (t) => {
   assert.equal((await res.json()).code, undefined);
 });
 
-test("data-only: an onboarded Hotspot short-circuits even with a location", async (t) => {
-  mockDataOnly(t, { iot: Buffer.alloc(64) });
-  const res = await onboard(dataOnlyBody());
-  assert.deepEqual(await res.json(), { already_onboarded: true });
+test("data-only: a tree's account is downloaded once, then its canopy depth is remembered", async (t) => {
+  const tree = key(90); // a tree no other test has built for
+  const first = mockDataOnly(t, { tree });
+  assert.equal((await onboard(dataOnlyBody())).status, 200);
+  assert.equal(first.tree, 1);
+
+  const second = mockDataOnly(t, { tree });
+  assert.equal((await onboard(dataOnlyBody())).status, 200);
+  assert.equal(second.tree, 0);
 });

@@ -37,16 +37,57 @@ test("an Anchor error keeps its code and message", () => {
   );
 });
 
-test("with no message of its own, the last failing line stands", () => {
-  // A System Program failure isn't logged as "Program log: Error".
-  const logs = [
-    "Program hemjuPXBpNvggtaUnN1MwT3wrdhttKEfosTcc2P9Pg8 invoke [1]",
-    "Program 11111111111111111111111111111111 invoke [2]",
-    "Allocate: account Address { address: 2oF48Z, base: None } already in use",
-    "Program 11111111111111111111111111111111 failed: custom program error: 0x0",
-    "Program hemjuPXBpNvggtaUnN1MwT3wrdhttKEfosTcc2P9Pg8 failed: custom program error: 0x0",
-  ];
-  assert.equal(failureReason(logs), "Program hemjuPXBpNvggtaUnN1MwT3wrdhttKEfosTcc2P9Pg8 failed: custom program error: 0x0");
+test("a System Program failure is named too, though it isn't logged as an Error", () => {
+  // Both of these end in the same code as a Data Credit shortfall (0x1) or as nothing
+  // telling (0x0); only the System Program's own line says what happened.
+  const HEM = "Program hemjuPXBpNvggtaUnN1MwT3wrdhttKEfosTcc2P9Pg8";
+  assert.equal(
+    failureReason([
+      `${HEM} invoke [1]`,
+      "Program log: Instruction: OnboardIotHotspotV0",
+      "Program 11111111111111111111111111111111 invoke [2]",
+      "Allocate: account Address { address: 2oF48Z, base: None } already in use",
+      "Program 11111111111111111111111111111111 failed: custom program error: 0x0",
+      `${HEM} failed: custom program error: 0x0`,
+    ]),
+    `Allocate: account Address { address: 2oF48Z, base: None } already in use (${HEM} failed: custom program error: 0x0)`,
+  );
+  assert.equal(
+    failureReason([
+      `${HEM} invoke [1]`,
+      "Program 11111111111111111111111111111111 invoke [2]",
+      "Transfer: insufficient lamports 5000, need 1461600",
+      "Program 11111111111111111111111111111111 failed: custom program error: 0x1",
+      `${HEM} failed: custom program error: 0x1`,
+    ]),
+    `Transfer: insufficient lamports 5000, need 1461600 (${HEM} failed: custom program error: 0x1)`,
+  );
+});
+
+test("what an earlier, successful call logged is not taken for the cause", () => {
+  const HEM = "Program hemjuPXBpNvggtaUnN1MwT3wrdhttKEfosTcc2P9Pg8";
+  assert.equal(
+    failureReason([
+      `${HEM} invoke [1]`,
+      "Program cmtDvXumGCrqC1Age74AVPhSRVXJMd8PJS91L8KbNCK invoke [2]",
+      "Program log: Verified the leaf",
+      "Program cmtDvXumGCrqC1Age74AVPhSRVXJMd8PJS91L8KbNCK success",
+      `${HEM} consumed 1000 of 300000 compute units`,
+      `${HEM} failed: custom program error: 0x1771`,
+    ]),
+    `${HEM} failed: custom program error: 0x1771`,
+  );
+});
+
+test("with one failing call that says nothing, its failed line stands", () => {
+  assert.equal(
+    failureReason(["Program X invoke [1]", "Program X failed: custom program error: 0x7"]),
+    "Program X failed: custom program error: 0x7",
+  );
+});
+
+test("logs with no failed call fall back to anything that reads like an error", () => {
+  assert.equal(failureReason(["Program X invoke [1]", "Transaction simulation failed: Blockhash not found"]), "Transaction simulation failed: Blockhash not found");
 });
 
 test("no failing line at all yields undefined, so the caller falls back to the raw error", () => {

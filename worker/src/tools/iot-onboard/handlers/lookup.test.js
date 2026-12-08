@@ -3,82 +3,91 @@ import assert from "node:assert/strict";
 import { handleLookup } from "./lookup.js";
 import { keyToAssetKey, iotInfoKey, DATA_ONLY_CONFIG_KEY } from "../../../lib/helium-solana.js";
 import {
-  ADD_GATEWAY, env, mockFetch, json, FEES, keyToAsset, dataOnlyConfig, dasAsset, MAKER_COLLECTION, MAKER_TREE,
+  ADD_GATEWAY, env, mockFetch, accounts, json, FEES, keyToAsset, dataOnlyConfig, iotInfo, dasAsset,
+  MAKER_COLLECTION, MAKER_TREE,
 } from "../test/fixtures.js";
 
 // A throwaway key, not a real Hotspot.
 const GATEWAY = ADD_GATEWAY.withFees.gateway;
 
-const lookup = () =>
-  handleLookup(new Request("https://api.heliumtools.org/iot-onboard/lookup", {
-    method: "POST",
-    body: JSON.stringify({ onboarding_key: GATEWAY, gateway_pubkey: GATEWAY }),
-  }), env);
+const lookup = (body = { onboarding_key: GATEWAY, gateway_pubkey: GATEWAY }) =>
+  handleLookup(new Request("https://api.heliumtools.org/iot-onboard/lookup", { method: "POST", body: JSON.stringify(body) }), env);
 
 /**
- * The chain by account address (anything else, e.g. the maker's DC account,
- * doesn't exist), the asset index, and an onboarding server that knows no maker.
+ * The chain by account address, the asset index, and an onboarding server that
+ * knows no maker. Returns how many times the asset index was read.
  */
-function mockLookup(t, { kta = null, iot = null, asset, assetError } = {}) {
+function mockLookup(t, { kta = null, iot = null, asset, assetError, rpcError } = {}) {
   const byAddress = {
     [keyToAssetKey(GATEWAY).toBase58()]: kta,
     [iotInfoKey(GATEWAY).toBase58()]: iot,
     [DATA_ONLY_CONFIG_KEY.toBase58()]: dataOnlyConfig(),
   };
-  let assetReads = 0;
+  const reads = { asset: 0 };
   mockFetch(t, {
     rpc: {
-      getAccountInfo: ([address]) => {
-        const buf = byAddress[address];
-        return { context: { slot: 1 }, value: buf ? { data: [buf.toString("base64"), "base64"] } : null };
-      },
-      getAsset: () => { assetReads++; return assetError ? new Error(assetError) : asset; },
+      getMultipleAccounts: ([addresses]) =>
+        rpcError ? new Error("rate limited") : accounts(addresses.map((a) => byAddress[a] ?? null)),
+      getAsset: () => { reads.asset++; return assetError ? new Error(assetError) : asset; },
     },
     other: () => json({}, 404),
   });
-  return { assetReads: () => assetReads };
+  return reads;
 }
 
-test("the modes the worker builds are advertised", async (t) => {
-  mockLookup(t);
+const modesOf = async (mock, t) => {
+  mockLookup(t, mock);
+  return (await (await lookup()).json()).modes;
+};
+
+test("a Hotspot that isn't issued can still go either way, and the asset index isn't read", async (t) => {
+  const reads = mockLookup(t);
   const body = await (await lookup()).json();
+  assert.deepEqual(body.onchain, { issued: false, onboarded: false, has_location: false });
   assert.deepEqual(body.modes, ["full", "data_only"]);
   assert.deepEqual(body.fees, FEES);
+  assert.equal(reads.asset, 0);
 });
 
-test("a Hotspot that isn't issued has no issue path, and the asset index isn't read", async (t) => {
-  const chain = mockLookup(t);
-  const { onchain } = await (await lookup()).json();
-  assert.deepEqual(onchain, { issued: false, onboarded: false, has_location: false, issued_via: null });
-  assert.equal(chain.assetReads(), 0);
+test("an issued Hotspot is locked to the mode its asset was minted for", async (t) => {
+  assert.deepEqual(
+    await modesOf({ kta: keyToAsset(), asset: dasAsset({ collection: MAKER_COLLECTION, tree: MAKER_TREE }) }, t),
+    ["full"],
+  );
+  assert.deepEqual(await modesOf({ kta: keyToAsset(), asset: dasAsset() }, t), ["data_only"]);
 });
 
-test("an asset in a maker's collection was issued through the maker", async (t) => {
-  mockLookup(t, { kta: keyToAsset(), asset: dasAsset({ collection: MAKER_COLLECTION, tree: MAKER_TREE }) });
-  const { onchain } = await (await lookup()).json();
-  assert.deepEqual(onchain, { issued: true, onboarded: false, has_location: false, issued_via: "maker" });
+test("an issued Hotspot the asset index can't describe has no mode, rather than a guessed one", async (t) => {
+  for (const mock of [{ assetError: "Asset Not Found" }, { assetError: "upstream timeout" }, { asset: null }]) {
+    mockLookup(t, { kta: keyToAsset(), ...mock });
+    const res = await lookup();
+    assert.equal(res.status, 200, JSON.stringify(mock));
+    const body = await res.json();
+    assert.equal(body.onchain.issued, true);
+    assert.deepEqual(body.modes, [], JSON.stringify(mock));
+  }
 });
 
-test("an asset in the data-only collection was issued data-only", async (t) => {
-  mockLookup(t, { kta: keyToAsset(), asset: dasAsset() });
-  const { onchain } = await (await lookup()).json();
-  assert.equal(onchain.issued_via, "data_only");
+test("an onboarded Hotspot's mode comes from its IoT info, without the asset index", async (t) => {
+  const reads = mockLookup(t, { kta: keyToAsset(), iot: iotInfo({ location: true, full: true }) });
+  const full = await (await lookup()).json();
+  assert.deepEqual(full.onchain, { issued: true, onboarded: true, has_location: true });
+  assert.deepEqual(full.modes, ["full"]);
+  assert.equal(reads.asset, 0);
+
+  mockLookup(t, { kta: keyToAsset(), iot: iotInfo({ location: false, full: false }) });
+  const dataOnly = await (await lookup()).json();
+  assert.deepEqual(dataOnly.onchain, { issued: true, onboarded: true, has_location: false });
+  assert.deepEqual(dataOnly.modes, ["data_only"]);
 });
 
-test("an asset the index can't return leaves the issue path unknown, not the lookup failed", async (t) => {
-  mockLookup(t, { kta: keyToAsset(), assetError: "Asset Not Found" });
-  const res = await lookup();
-  assert.equal(res.status, 200);
-  const { onchain } = await res.json();
-  assert.equal(onchain.issued, true);
-  assert.equal(onchain.issued_via, null);
+test("without the Hotspot's key nothing on chain is known, so no mode is offered", async (t) => {
+  mockLookup(t);
+  const body = await (await lookup({ onboarding_key: GATEWAY })).json();
+  assert.deepEqual(body.modes, []);
 });
 
-test("an onboarded Hotspot's issue path isn't looked up", async (t) => {
-  const iot = Buffer.alloc(64);
-  iot[41] = 1; // location is Some
-  const chain = mockLookup(t, { kta: keyToAsset(), iot, asset: dasAsset() });
-  const { onchain } = await (await lookup()).json();
-  assert.deepEqual(onchain, { issued: true, onboarded: true, has_location: true, issued_via: null });
-  assert.equal(chain.assetReads(), 0);
+test("an RPC error fails the lookup instead of reading as a Hotspot that was never issued", async (t) => {
+  mockLookup(t, { rpcError: true });
+  assert.equal((await lookup()).status, 500);
 });

@@ -775,6 +775,15 @@ export async function fetchAssetProof(rpcUrl, assetId) {
 }
 
 /**
+ * Whether an error from fetchAsset / fetchAssetProof means the asset index
+ * hasn't picked the cNFT up yet (it trails the mint by a few seconds), as
+ * opposed to the index being unreachable.
+ */
+export function isDasNotFound(err) {
+  return /not found|RecordNotFound/i.test(err?.message || "");
+}
+
+/**
  * Compute canopy depth from merkle tree account data.
  * SPL Account Compression layout:
  *   header(56) + tree(24 + maxBufferSize * (40 + maxDepth*32) + maxDepth*32) + canopy
