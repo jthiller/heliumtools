@@ -119,8 +119,8 @@ const asNotIndexed = (err) => {
 
 // A tree's depth, buffer size and account size are fixed when it is created,
 // and a rotated tree is a new address, so its canopy depth never goes stale.
-// Remembering it spares downloading the whole tree account (megabytes, for a
-// deep canopy) on every onboard.
+// Remembering it spares downloading the whole tree account (about 160 KB for
+// today's tree: depth 14, canopy 11) on every onboard.
 const canopyDepthByTree = new Map();
 
 async function canopyDepthOf(connection, merkleTree) {

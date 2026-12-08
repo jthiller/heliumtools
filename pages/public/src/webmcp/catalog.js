@@ -112,7 +112,7 @@ export const TOOL_CATALOG = [
     entry: "spa",
     title: "IoT Hotspot Setup",
     summary:
-      "Onboard a Helium IoT Hotspot: connect over Bluetooth (requires a human at the machine), view diagnostics, configure WiFi, and register on-chain. Fee lookups and Hotspot status checks are open to agents; BLE steps are human-only.",
+      "Onboard a Helium IoT Hotspot: connect over Bluetooth (requires a human at the machine), view diagnostics, configure WiFi, and register on-chain in full (through the maker) or data-only mode, a choice that is permanent once the Hotspot is issued. The fee lookup is open to agents; the Bluetooth, mode choice and wallet steps are human-only.",
     tools: ["get-iot-onboard-fees"],
   },
   {

@@ -780,7 +780,10 @@ export async function fetchAssetProof(rpcUrl, assetId) {
  * opposed to the index being unreachable.
  */
 export function isDasNotFound(err) {
-  return /not found|RecordNotFound/i.test(err?.message || "");
+  const message = err?.message || "";
+  // "Method not found" is the RPC not serving the asset index at all, which
+  // waiting won't fix.
+  return /not found|RecordNotFound/i.test(message) && !/method not found/i.test(message);
 }
 
 /**

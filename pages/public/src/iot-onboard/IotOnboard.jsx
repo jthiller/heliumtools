@@ -40,6 +40,9 @@ const BASEMAP_LIGHT = 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.
 const BASEMAP_DARK = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
 
 const ONBOARD_SOL_COST = 0.004;
+// Antenna gain the network accepts, in dBi (the worker checks the same range).
+const GAIN_MIN_DBI = 1;
+const GAIN_MAX_DBI = 15;
 
 // Fallback fees (used while fetching from chain)
 const DEFAULT_FEES = {
@@ -601,9 +604,11 @@ function OnboardPanel({ ble }) {
     );
   }, []);
 
+  const gainDbi = parseFloat(gain);
+  const gainOutOfRange = Number.isFinite(gainDbi) && (gainDbi < GAIN_MIN_DBI || gainDbi > GAIN_MAX_DBI);
   const locationComplete = lat !== '' && lng !== '' && elevation !== '' && gain !== ''
     && Number.isFinite(parseFloat(lat)) && Number.isFinite(parseFloat(lng))
-    && Number.isFinite(parseInt(elevation)) && Number.isFinite(parseFloat(gain));
+    && Number.isFinite(parseInt(elevation)) && Number.isFinite(gainDbi) && !gainOutOfRange;
 
   // The onboard mode. Issuing is what settles it, for good: a Hotspot issued
   // through its maker can only be onboarded in full, one issued data-only only
@@ -835,20 +840,28 @@ function OnboardPanel({ ble }) {
 
         {/* The worker couldn't tell how an issued Hotspot was issued (usually the asset index catching up) */}
         {modeUnknown && step !== 'done' && step !== 'no_location' && (
-          <div className="space-y-2">
+          ble.pubkey ? (
+            <div className="space-y-2">
+              <StatusBanner
+                tone="warning"
+                message="Couldn't tell yet how this Hotspot was issued, which decides how it can be onboarded. This usually clears in a few seconds."
+              />
+              <button
+                type="button"
+                onClick={() => setLookupNonce((n) => n + 1)}
+                disabled={lookupLoading}
+                className="rounded-lg border border-border px-3 py-1.5 text-sm text-content-secondary hover:border-accent disabled:opacity-50"
+              >
+                Check again
+              </button>
+            </div>
+          ) : (
+            // No key, nothing to look up on chain: asking again can't change that.
             <StatusBanner
               tone="warning"
-              message="Couldn't tell yet how this Hotspot was issued, which decides how it can be onboarded. This usually clears in a few seconds."
+              message="This Hotspot's public key couldn't be read over Bluetooth, so it can't be issued or onboarded from here."
             />
-            <button
-              type="button"
-              onClick={() => setLookupNonce((n) => n + 1)}
-              disabled={lookupLoading}
-              className="rounded-lg border border-border px-3 py-1.5 text-sm text-content-secondary hover:border-accent disabled:opacity-50"
-            >
-              Check again
-            </button>
-          </div>
+          )
         )}
 
         {/* Mode cards — shown when the wallet pays: the maker can't cover DC, or the Hotspot is data-only */}
@@ -1017,6 +1030,11 @@ function OnboardPanel({ ble }) {
                   placeholder="e.g. 1.2" className={inputClass} />
               </div>
             </div>
+            {gainOutOfRange && (
+              <p className="text-xs text-amber-700 dark:text-amber-300">
+                Antenna gain must be between {GAIN_MIN_DBI} and {GAIN_MAX_DBI} dBi.
+              </p>
+            )}
 
             {/* Cost card */}
             <div className="rounded-lg bg-surface-inset p-3 text-xs space-y-1.5">
@@ -1063,6 +1081,8 @@ function OnboardPanel({ ble }) {
             </p>
             <a
               href="/update-location"
+              target="_blank"
+              rel="noopener noreferrer"
               className="inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white"
             >
               <MapPinIcon className="h-4 w-4 shrink-0" />

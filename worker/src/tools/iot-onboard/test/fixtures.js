@@ -102,6 +102,8 @@ export const DAS_PROOF = {
   proof: [key(41), key(42), key(43)].map((k) => k.toBase58()),
 };
 
+const realFetch = globalThis.fetch;
+
 export const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -113,7 +115,6 @@ export const json = (body, status = 200) =>
  */
 export function mockFetch(t, { rpc = {}, other } = {}) {
   const calls = [];
-  const original = globalThis.fetch;
   globalThis.fetch = async (url, init = {}) => {
     if (String(url) === RPC_URL) {
       const req = JSON.parse(init.body);
@@ -129,7 +130,8 @@ export function mockFetch(t, { rpc = {}, other } = {}) {
     if (!other) throw new Error(`unexpected fetch ${url}`);
     return other(String(url), init);
   };
-  t.after(() => { globalThis.fetch = original; });
+  // The real one, not whatever was installed: a test may mock more than once.
+  t.after(() => { globalThis.fetch = realFetch; });
   return calls;
 }
 

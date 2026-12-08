@@ -17,7 +17,7 @@ const lookup = (body = { onboarding_key: GATEWAY, gateway_pubkey: GATEWAY }) =>
  * The chain by account address, the asset index, and an onboarding server that
  * knows no maker. Returns how many times the asset index was read.
  */
-function mockLookup(t, { kta = null, iot = null, asset, assetError, rpcError } = {}) {
+function mockLookup(t, { kta = null, iot = null, asset, assetError, rpcError, makerServer = () => json({}, 404) } = {}) {
   const byAddress = {
     [keyToAssetKey(GATEWAY).toBase58()]: kta,
     [iotInfoKey(GATEWAY).toBase58()]: iot,
@@ -30,7 +30,7 @@ function mockLookup(t, { kta = null, iot = null, asset, assetError, rpcError } =
         rpcError ? new Error("rate limited") : accounts(addresses.map((a) => byAddress[a] ?? null)),
       getAsset: () => { reads.asset++; return assetError ? new Error(assetError) : asset; },
     },
-    other: () => json({}, 404),
+    other: makerServer,
   });
   return reads;
 }
@@ -85,6 +85,21 @@ test("without the Hotspot's key nothing on chain is known, so no mode is offered
   mockLookup(t);
   const body = await (await lookup({ onboarding_key: GATEWAY })).json();
   assert.deepEqual(body.modes, []);
+});
+
+test("a Hotspot the onboarding server doesn't know has no maker", async (t) => {
+  mockLookup(t);
+  const res = await lookup();
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).maker, null);
+});
+
+test("a maker that couldn't be asked fails the lookup, rather than reading as a maker with no DC", async (t) => {
+  const timeout = () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); };
+  for (const makerServer of [timeout, () => json({}, 503)]) {
+    mockLookup(t, { makerServer });
+    assert.equal((await lookup()).status, 500);
+  }
 });
 
 test("an RPC error fails the lookup instead of reading as a Hotspot that was never issued", async (t) => {

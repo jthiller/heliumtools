@@ -125,12 +125,24 @@ test("an unknown mode is refused", async (t) => {
   assert.equal(calls.length, 0);
 });
 
-test("with no mode the issue goes to the onboarding server, and says it built full", async (t) => {
+test("a request with no mode is refused, not taken for a maker issue", async (t) => {
+  // What a page from before data-only existed sends. Issuing is permanent, so
+  // the mode is never guessed for it.
+  const calls = mockFetch(t, { other: () => json({ data: { solanaTransactions: [[1, 2, 3]] } }) });
+  const res = await issue({ owner: FX.owner, gateway_pubkey: FX.gateway, add_gateway_txn: FX.base64 });
+  assert.equal(res.status, 400);
+  const body = await res.json();
+  assert.equal(body.code, "mode_required");
+  assert.match(body.error, /Reload/);
+  assert.equal(calls.length, 0);
+});
+
+test("full: the issue goes to the onboarding server, and says it built full", async (t) => {
   const calls = mockFetch(t, {
     rpc: { getAccountInfo: { context: { slot: 1 }, value: null } },
     other: () => json({ data: { solanaTransactions: [[1, 2, 3]] } }),
   });
-  const res = await issue({ owner: FX.owner, gateway_pubkey: FX.gateway, add_gateway_txn: FX.base64 });
+  const res = await issue({ owner: FX.owner, gateway_pubkey: FX.gateway, add_gateway_txn: FX.base64, mode: "full" });
   assert.deepEqual(await res.json(), { already_issued: false, mode: "full", transactions: ["AQID"] });
   assert.equal(calls.length, 1);
   assert.match(calls[0].url, /onboarding\.dewi\.org\/api\/v3\/transactions\/create-hotspot$/);

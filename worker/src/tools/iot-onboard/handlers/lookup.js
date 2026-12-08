@@ -67,57 +67,50 @@ export async function handleLookup(request, env) {
   }
 }
 
+/**
+ * The Hotspot's maker and its DC balance. null when the onboarding server
+ * doesn't know the Hotspot (404). A timeout or a server error throws, failing
+ * the lookup: reporting "no DC" for a maker that couldn't be asked would have
+ * the owner pay for an onboard the maker may cover.
+ */
 async function fetchMakerInfo(onboardingKey, env) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5000);
-
-  try {
-    const res = await fetch(`${ONBOARDING_API_BASE}/hotspots/${onboardingKey}`, {
-      signal: controller.signal,
-    });
-    clearTimeout(timeout);
-
-    if (!res.ok) {
-      if (res.status === 404) return null;
-      throw new Error(`Onboarding server returned ${res.status}`);
-    }
-
-    const data = await res.json();
-    const hotspot = data?.data;
-    if (!hotspot) return null;
-
-    const maker = hotspot.maker;
-    if (!maker) return { name: null, address: null, dc_balance: 0, dc_sufficient: false };
-
-    // Convert Helium address to Solana pubkey
-    // Helium format: [version(1), net_type(1), ed25519_pubkey(32), checksum(4)]
-    let dcBalance = 0n;
-    try {
-      const heliumAddrBytes = bs58.decode(maker.address);
-      const solanaKeyBytes = heliumAddrBytes.slice(2, 34);
-      const makerSolanaPubkey = new PublicKey(solanaKeyBytes);
-      const makerDcAta = ataAddress(makerSolanaPubkey, DC_MINT);
-      const ataAccount = await fetchAccount(env, makerDcAta);
-      if (ataAccount) {
-        dcBalance = ataAccount.readBigUInt64LE(64);
-      }
-    } catch {
-      // If we can't read maker balance, proceed with 0
-    }
-
-    return {
-      name: maker.name || null,
-      address: maker.address || null,
-      dc_balance: dcBalance.toString(),
-      dc_sufficient: false, // set dynamically in handleLookup using on-chain fees
-    };
-  } catch (err) {
-    clearTimeout(timeout);
-    if (err.name === "AbortError") {
-      return { name: null, address: null, dc_balance: 0, dc_sufficient: false };
-    }
-    throw err;
+  const res = await fetch(`${ONBOARDING_API_BASE}/hotspots/${onboardingKey}`, {
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!res.ok) {
+    if (res.status === 404) return null;
+    throw new Error(`Onboarding server returned ${res.status}`);
   }
+
+  const data = await res.json();
+  const hotspot = data?.data;
+  if (!hotspot) return null;
+
+  const maker = hotspot.maker;
+  if (!maker) return { name: null, address: null, dc_balance: 0, dc_sufficient: false };
+
+  // Convert Helium address to Solana pubkey
+  // Helium format: [version(1), net_type(1), ed25519_pubkey(32), checksum(4)]
+  let dcBalance = 0n;
+  try {
+    const heliumAddrBytes = bs58.decode(maker.address);
+    const solanaKeyBytes = heliumAddrBytes.slice(2, 34);
+    const makerSolanaPubkey = new PublicKey(solanaKeyBytes);
+    const makerDcAta = ataAddress(makerSolanaPubkey, DC_MINT);
+    const ataAccount = await fetchAccount(env, makerDcAta);
+    if (ataAccount) {
+      dcBalance = ataAccount.readBigUInt64LE(64);
+    }
+  } catch {
+    // If we can't read maker balance, proceed with 0
+  }
+
+  return {
+    name: maker.name || null,
+    address: maker.address || null,
+    dc_balance: dcBalance.toString(),
+    dc_sufficient: false, // set dynamically in handleLookup using on-chain fees
+  };
 }
 
 /**

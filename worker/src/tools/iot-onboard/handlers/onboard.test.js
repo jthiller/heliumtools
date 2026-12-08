@@ -145,6 +145,32 @@ test("an unknown mode is refused", async (t) => {
   assert.equal(built.length, 0);
 });
 
+test("a gain the network would reject, or a fractional elevation, is refused before anything is built", async (t) => {
+  // gain is dBi x 10: the network takes 10 to 150.
+  for (const [bad, message] of [
+    [{ gain: 9 }, /between 1 and 15 dBi/],
+    [{ gain: 151 }, /between 1 and 15 dBi/],
+    [{ gain: 12.5 }, /between 1 and 15 dBi/],
+    [{ gain: "12" }, /between 1 and 15 dBi/],
+    [{ elevation: 5.5 }, /whole number/],
+  ]) {
+    for (const mode of ["full", "data_only"]) {
+      const built = mockFetch(t, { other: () => json({ data: { solanaTransactions: [[1, 2, 3]] } }) }); // any RPC call errors
+      const res = await onboard({ owner: OWNER, gateway_pubkey: GATEWAY, mode, location: LOCATION, elevation: 5, gain: 12, ...bad });
+      assert.equal(res.status, 400, JSON.stringify({ bad, mode }));
+      assert.match((await res.json()).error, message);
+      assert.equal(built.length, 0);
+    }
+  }
+
+  // The ends of the range, and no gain or elevation at all, go through.
+  for (const ok of [{ gain: 10 }, { gain: 150 }, { gain: undefined, elevation: undefined }, { elevation: 0 }, { elevation: -3 }]) {
+    mockFull(t, [ISSUED, null, null]);
+    const res = await onboard({ owner: OWNER, gateway_pubkey: GATEWAY, location: LOCATION, elevation: 5, gain: 12, ...ok });
+    assert.equal(res.status, 200, JSON.stringify(ok));
+  }
+});
+
 // ----------------------------------------------------------- data-only mode
 
 /**
@@ -252,10 +278,13 @@ test("data-only: an asset the index doesn't have yet is a retryable 409", async 
 });
 
 test("data-only: any other asset index failure is a 500", async (t) => {
-  mockDataOnly(t, { assetError: "upstream timeout" });
-  const res = await onboard(dataOnlyBody());
-  assert.equal(res.status, 500);
-  assert.equal((await res.json()).code, undefined);
+  // "Method not found" is the RPC not serving the asset index: waiting won't help.
+  for (const assetError of ["upstream timeout", "Method not found"]) {
+    mockDataOnly(t, { assetError });
+    const res = await onboard(dataOnlyBody());
+    assert.equal(res.status, 500, assetError);
+    assert.equal((await res.json()).code, undefined, assetError);
+  }
 });
 
 test("data-only: a tree's account is downloaded once, then its canopy depth is remembered", async (t) => {

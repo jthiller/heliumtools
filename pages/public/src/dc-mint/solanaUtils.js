@@ -144,7 +144,7 @@ export async function signAndBroadcast(txn, walletPubkey, sendTransaction, conne
       // A failed simulation carries the logs; wallet adapters wrap the original error.
       const logs = err?.logs ?? err?.error?.logs;
       const reason = Array.isArray(logs) ? failureReason(logs) : undefined;
-      if (reason) throw new Error(`Transaction would fail: ${reason}`);
+      if (reason) throw new Error(`Transaction would fail: ${reason}`, { cause: err });
       throw err;
     }
   } else {

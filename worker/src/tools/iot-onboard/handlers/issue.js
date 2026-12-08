@@ -8,9 +8,12 @@ import { DataOnlyError, parseDataOnlyConfig, buildDataOnlyIssueTransaction } fro
 
 /**
  * POST /issue
- * Body: { owner, gateway_pubkey, add_gateway_txn, mode? }
- *   mode?: "full" (default) or "data_only". The choice is permanent for the
- *     Hotspot: the two modes mint it into different collections.
+ * Body: { owner, gateway_pubkey, add_gateway_txn, mode }
+ *   mode: "full" or "data_only", required. The choice is permanent for the
+ *     Hotspot (the two modes mint it into different collections), so a request
+ *     without one is refused rather than guessed: a page from before data-only
+ *     existed sends none, and would otherwise get a maker issue for a user it
+ *     had shown a Data-Only option.
  *
  * "full" forwards the BLE-signed add_gateway transaction to the Helium
  * onboarding server, which returns a maker-signed transaction issuing the
@@ -29,7 +32,10 @@ export async function handleIssue(request, env) {
     return jsonResponse({ error: "Invalid JSON" }, 400);
   }
 
-  const { owner: ownerStr, gateway_pubkey, add_gateway_txn, mode = "full" } = body;
+  const { owner: ownerStr, gateway_pubkey, add_gateway_txn, mode } = body;
+  if (mode === undefined) {
+    return jsonResponse({ error: "This page is out of date. Reload it and try again.", code: "mode_required" }, 400);
+  }
   if (!ONBOARD_MODES.includes(mode)) return jsonResponse({ error: "Invalid mode" }, 400);
   if (!ownerStr) return jsonResponse({ error: "Missing owner address" }, 400);
   if (!gateway_pubkey) return jsonResponse({ error: "Missing gateway_pubkey" }, 400);

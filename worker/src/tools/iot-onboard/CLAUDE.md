@@ -48,9 +48,11 @@ which also wires the cron export `refreshOnboardFees`.
     The page offers only what is listed.
   - An RPC error on the status read fails the lookup (500) rather than reading
     as "not issued".
-- `POST /issue { owner, gateway_pubkey, add_gateway_txn, mode? }` — `mode` is
-  `"full"` (default) or `"data_only"` (`ONBOARD_MODES` in `config.js`).
-  Short-circuits with `{ already_issued: true }` if the keyToAsset PDA already
+- `POST /issue { owner, gateway_pubkey, add_gateway_txn, mode }` — `mode` is
+  `"full"` or `"data_only"` (`ONBOARD_MODES` in `config.js`) and is **required**:
+  a request without one gets **400** `code: "mode_required"` ("This page is out
+  of date…"), because the choice is permanent and a page from before data-only
+  existed would otherwise get a maker issue. Short-circuits with `{ already_issued: true }` if the keyToAsset PDA already
   exists. Returns `{ already_issued: false, mode, transactions: [base64] }`;
   `mode` is the one the transactions were built for.
   - full: forwards the base64 BLE-signed `AddGatewayV1` to
@@ -69,6 +71,10 @@ which also wires the cron export `refreshOnboardFees`.
     mode and whatever else was sent: both onboard instructions create that
     account (`init`), so a second onboard can only fail on chain. Setting its
     location is `update_iot_info_v0`, the update-location tool's job.
+  - `mode` defaults to `"full"` here (unlike `/issue`): a missing mode on an
+    already-issued Hotspot can't change what it is. `gain` must be an integer
+    from 10 to 150 (dBi × 10) and `elevation` an integer, else **400**; the
+    program rejects anything else, at the fee payer's expense.
   - Whenever the owner pays the DC (`user_pays` in full mode, always in
     data-only), their balance is checked first, at `confirmed`: below the
     mode's base fee (plus its location fee when `location` is sent) it returns
@@ -90,7 +96,7 @@ the ECC verifier itself, the way `multi-gateway` does (see **Related tools**).
 
 **Handlers / services:**
 - `handlers/lookup.js` — `fetchMakerInfo()` hits `GET /hotspots/<onboarding_key>`
-  (5s `AbortController` timeout, 404 ⇒ no maker), converts the maker's Helium
+  (404 ⇒ no maker; a 5s timeout or a server error fails the lookup), converts the maker's Helium
   address to a Solana pubkey, reads its DC ATA balance directly off the SPL token
   account (`readBigUInt64LE(64)`). `fetchOnchainStatus()` reads the `keyToAsset` and
   `iotInfo` PDAs and the DataOnlyConfig in one `getMultipleAccountsInfo`:
@@ -317,9 +323,16 @@ involved (it has no R2 binding); the browser fetches the `.img` directly.
   forward the hex string raw.
 - **`gain` units** — the UI takes dBi (e.g. `1.2`) and sends `Math.round(gain * 10)`
   (dBi × 10) to the worker, matching the on-chain integer representation.
-- **Maker lookup is best-effort** — a 5s timeout or 404 yields a null/zero-balance
-  maker rather than failing the whole lookup; the UI then treats the wallet as
-  the payer. (A lookup that fails outright blocks Issue; see **Steps**.)
+- **Maker lookup: unknown is not zero.** A 404 from the onboarding server
+  yields no maker and the UI treats the wallet as the payer. A timeout or a
+  server error fails the whole lookup instead: reporting "0 DC" for a maker
+  that couldn't be asked would have the owner pay for an onboard the maker may
+  cover. The cost is that an onboarding-server outage blocks data-only too,
+  though data-only needs nothing from it; the page offers "Try again".
+- **Old tabs.** A page opened before a deploy keeps running old code. `/issue`
+  refuses it (no `mode`). `/onboard` still serves it in full mode; the one
+  artifact is that it shows "onboarded successfully" for `already_onboarded`
+  even when `has_location` is false.
 - **Fee cache TTL > cron interval on purpose** — 7h TTL vs 6h cron. Shrinking the TTL
   below the cron interval would create windows where `/fees` falls back to defaults
   (`stale: true`).
@@ -389,7 +402,7 @@ involved (it has no R2 binding); the browser fetches the `.img` directly.
 
 ## WebMCP
 
-The /iot-onboard page registers the read-only agent tool `get-iot-onboard-fees` from `pages/public/src/iot-onboard/webmcpTools.js`; BLE and wallet steps stay human-only. Framework: `pages/public/src/webmcp/CLAUDE.md`.
+The /iot-onboard page registers the read-only agent tool `get-iot-onboard-fees` from `pages/public/src/iot-onboard/webmcpTools.js` (the `full` and `data_only` fee pairs from `GET /fees`). The BLE steps, the choice of mode and the wallet steps stay human-only: `/lookup`, `/issue` and `/onboard` have no agent tools, since the mode is permanent once issued. Framework: `pages/public/src/webmcp/CLAUDE.md`.
 
 Fee reads forward the WebMCP execution signal to fetch. Cancellation remains an abort rather than becoming an upstream-fee failure.
 

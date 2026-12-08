@@ -1,7 +1,8 @@
 import { PublicKey } from "@solana/web3.js";
 import { jsonResponse } from "../../../lib/response.js";
 import {
-  keyToAssetKey, iotInfoKey, ataAddress, DC_MINT, DATA_ONLY_CONFIG_KEY, IOT_INFO_LOCATION_OFFSET, rpcConnection,
+  keyToAssetKey, iotInfoKey, ataAddress, DC_MINT, DATA_ONLY_CONFIG_KEY, IOT_INFO_LOCATION_OFFSET,
+  IOT_MIN_GAIN, IOT_MAX_GAIN, rpcConnection,
 } from "../../../lib/helium-solana.js";
 import { getOnboardFees } from "../services/fees.js";
 import { ONBOARDING_API_BASE, ONBOARD_MODES } from "../config.js";
@@ -51,6 +52,14 @@ export async function handleOnboard(request, env) {
   if (!gateway_pubkey) return jsonResponse({ error: "Missing gateway_pubkey" }, 400);
   if (location !== undefined && location !== null && !/^[0-9a-fA-F]+$/.test(location)) {
     return jsonResponse({ error: "Invalid location (must be hex H3 cell index)" }, 400);
+  }
+  // Both onboard instructions reject a gain outside the network's range, and a
+  // rejected transaction costs whoever pays its fee. Refuse it here instead.
+  if (gain != null && (!Number.isInteger(gain) || gain < IOT_MIN_GAIN || gain > IOT_MAX_GAIN)) {
+    return jsonResponse({ error: `Antenna gain must be between ${IOT_MIN_GAIN / 10} and ${IOT_MAX_GAIN / 10} dBi` }, 400);
+  }
+  if (elevation != null && !Number.isInteger(elevation)) {
+    return jsonResponse({ error: "Elevation must be a whole number of meters" }, 400);
   }
 
   let ownerPubkey;
