@@ -628,6 +628,7 @@ export default function BrandGuidelines() {
                       fontWeight: 900,
                       lineHeight: 0.95,
                       letterSpacing: "-0.025em",
+                      textWrap: "balance",
                       color: SECONDARY["heading-gray"],
                     }}
                   >
@@ -635,7 +636,7 @@ export default function BrandGuidelines() {
                   </p>
                   <p
                     className="mt-5 max-w-xl text-[18px]"
-                    style={{ fontFamily: FIGTREE_STACK, fontWeight: 400, lineHeight: 1.2, color: SECONDARY["body-gray"] }}
+                    style={{ fontFamily: FIGTREE_STACK, fontWeight: 400, lineHeight: 1.2, textWrap: "balance", color: SECONDARY["body-gray"] }}
                   >
                     {TYPE.specimen.body}
                   </p>
@@ -651,7 +652,7 @@ export default function BrandGuidelines() {
                 ].map(([term, detail]) => (
                   <div key={term}>
                     <dt className="font-mono text-[10px] uppercase tracking-[0.14em] text-content-tertiary">{term}</dt>
-                    <dd className="mt-1 leading-relaxed text-content-secondary">{detail}</dd>
+                    <dd className="mt-1 leading-relaxed text-content-secondary [text-wrap:balance]">{detail}</dd>
                   </div>
                 ))}
               </dl>
