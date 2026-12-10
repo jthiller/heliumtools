@@ -8,7 +8,7 @@
 // Section: { id, title, description, tools }. `id` names the section's region
 // (its h2's id). Tool: { slug, name, description, href, badge, featured?,
 // disabled? }. `badge: "New"` marks the three most recently added tools only
-// (today Brand Guidelines, Council Emissions and LoRaWAN Traffic Map): a new
+// (today Council Emissions, LoRaWAN Traffic Map and Helium IoT API): a new
 // tool takes it from the oldest of the three. `featured`: the card spans two grid columns wherever the grid
 // has two or more (its preview config then needs a `featured` print set).
 // `disabled`: shown as a plain, unfocusable "Coming Soon" card. `hidden`: left
@@ -17,10 +17,9 @@
 // The order is also the layout: a featured card that reaches the end of a row
 // with only one column left wraps to the next row and leaves a hole, which the
 // bake reports. Add a Hotspot sits third in its section for that reason: no
-// featured card wraps (at two columns every row fills but the last, Brand
-// alone; at three only the last row, Council Emissions and Brand, is short),
-// and the palette's neighbour rule holds at 3, 2 and 1 columns. A card added
-// ahead of Add a Hotspot would make it wrap at two columns.
+// featured card wraps (with sixteen cards every row fills at two and at three
+// columns), and the palette's neighbour rule holds at 3, 2 and 1 columns. A
+// card added ahead of Add a Hotspot would make it wrap at two columns.
 
 const ALL_SECTIONS = [
   {
@@ -140,16 +139,8 @@ const ALL_SECTIONS = [
   {
     id: "hnt-holders",
     title: "HNT Holders",
-    description: "Tools for HNT stakers, voters, and integrators",
+    description: "Tools for HNT stakers and voters",
     tools: [
-      {
-        slug: "hnt-price",
-        name: "HNT Price API",
-        description:
-          "A public, keyless price API. Live market price plus the on-chain oracle price the Data Credits mint pays, over HTTP, WebSocket, or SSE.",
-        href: "/hnt-price",
-        badge: null,
-      },
       {
         slug: "ve-hnt",
         name: "veHNT Positions",
@@ -168,10 +159,36 @@ const ALL_SECTIONS = [
     ],
   },
   {
-    // Its own section because the palette has no room for a fourth HNT Holders
-    // hue: Holders' arc is full at 30° steps and every placement among them
-    // touches a same-hue card or crowds Brand. Governance takes the free gap
-    // between jade (166) and teal (195); its card never touches either.
+    // After HNT Holders, not before it: Holders, Developers, Governance and
+    // Brand fill the last two rows at three columns, and this is the only
+    // order of the four that keeps Council Emissions' sea green out from under
+    // LoRaWAN Traffic Map's jade and Brand last (previews/tones.js has the
+    // palette side of it).
+    id: "developers",
+    title: "Developers",
+    description: "Public APIs to build on, no key required",
+    tools: [
+      {
+        slug: "hnt-price",
+        name: "HNT Price API",
+        description:
+          "A public, keyless price API. Live market price plus the on-chain oracle price the Data Credits mint pays, over HTTP, WebSocket, or SSE.",
+        href: "/hnt-price",
+        badge: null,
+      },
+      {
+        slug: "iot-api",
+        name: "Helium IoT API",
+        description:
+          "Live documentation for the public IoT API. Find active Hotspots by name or area, read LoRaWAN traffic by operator, and draw modeled coverage, with every sample run in your browser.",
+        href: "/iot-api",
+        badge: "New",
+      },
+    ],
+  },
+  {
+    // Its own section: Governance takes the free gap between jade (166) and
+    // teal (195), and its card never touches either.
     id: "governance",
     title: "Governance",
     description: "Follow Helium governance on chain",
@@ -197,7 +214,7 @@ const ALL_SECTIONS = [
         description:
           "The official Helium, HeliumOS, and Plus logos in SVG and PNG at stable direct-link URLs, with the rules for using the roundel correctly.",
         href: "/brand",
-        badge: "New",
+        badge: null,
       },
     ],
   },

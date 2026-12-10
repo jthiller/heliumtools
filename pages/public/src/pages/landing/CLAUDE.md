@@ -10,8 +10,8 @@ October 2026 and set these rules; don't revert them without asking:
 - No "Open tool" CTA, pill or arrow. The card is the affordance.
 - The "New" badge is straight (never tilted) and sits in the same slot on
   every card. Recurring elements stay in one place card to card.
-- Only the three most recently added tools carry "New" (today Brand
-  Guidelines, Council Emissions and LoRaWAN Traffic Map); a new tool takes it
+- Only the three most recently added tools carry "New" (today Council
+  Emissions, LoRaWAN Traffic Map and Helium IoT API); a new tool takes it
   from the oldest of the three.
 - No meta labels on the page (direction names, counts, designer notes).
 - Dark grounds are clearly colored mid-tone fields, not near-black tints.
@@ -115,7 +115,8 @@ works the slots out from `placeCards(cols)`; Landing.jsx marks each slot
 `tc-line-N`, `tc-join-N` and `tc-run-N` per column count, and `landing.css`
 picks the set for the grid's width (a named size container, `tc-grid`, at the
 same 954px / 630px thresholds as the column count). Today the running heads
-are Mint Data Credits at 3 columns and L1 Migration at 2; the bake lists them. The order is set by where the featured
+are Mint Data Credits and Helium IoT API at 3 columns and none at 2 (there
+every section from HNT Holders on starts its own row); the bake lists them. The order is set by where the featured
 cards fit and by the palette, so don't reorder just to dodge a running head.
 A new section needs a `SECTION_RULES` entry keyed by its `id` (without one its
 rule falls back to the border color).
@@ -174,7 +175,7 @@ the list runs 1.4 screens with thirteen of fifteen tool names on the first one
   624px (the grid's two start at 630px). Nothing depends on the two agreeing.
   A section never splits (`break-inside: avoid`) and the browser balances the
   columns; today that is Wallet + Network Operators, Hotspot Operators, then
-  HNT Holders + Governance + Brand. A single column stops at 504px, like the
+  HNT Holders + Developers + Governance + Brand. A single column stops at 504px, like the
   cards'. The list's top margin is the card grid's heading break (the shared
   `--tc-break`), so the first rules sit on the same line in both views.
 - **Nothing per tool.** The list reads `sections.js` only. Adding, renaming,
@@ -203,9 +204,8 @@ Featured cards constrain the order. A featured card that reaches a row with one
 column left wraps to the next row and leaves a hole, so `placeCards(cols)`
 mirrors CSS grid's placement and the bake fails on any empty cell before the
 last row at 3 or 2 columns. Today Add a Hotspot sits third in its section
-(after Mobile WiFi), so no featured card wraps: at 2 columns every row fills
-but the last (Brand alone), and at 3 columns only the last row is short
-(Council Emissions and Brand). A card added anywhere ahead of Add a Hotspot
+(after Mobile WiFi), so no featured card wraps, and with sixteen cards every
+row fills at both 2 and 3 columns. A card added anywhere ahead of Add a Hotspot
 shifts it one cell and makes it wrap at 2 columns, which is one reason LoRaWAN
 Traffic Map went in after it, at the end of the Hotspot section.
 
@@ -229,11 +229,26 @@ colorless. The bake holds a neutral to that (every ground stop under chroma
 .02) and fails if two neutrals ever touch. Adding, removing or reordering
 tools in `sections.js` moves every later card; run the bake.
 
-The wheel is now nearly full: six arcs (Wallet 8, Hotspot 44–168,
-Governance 180, Network 195–228, Holders 244–306, Brand 342). Governance's
-one card took the last gap wide enough to stand apart (14° from jade, 15°
-from teal, neither of which it touches) because a fourth HNT Holders card had
-no hue that kept 30° from every neighbour. LoRaWAN Traffic Map took a second
+The wheel is now full: seven arcs (Wallet 8, Hotspot 44–168,
+Governance 180, Network 195–228, Developers 240–270, Holders 300–330,
+Brand 342). Governance's one card took the last gap wide enough to stand apart
+(14° from jade, 15° from teal, neither of which it touches) because a fourth
+HNT Holders card had no hue that kept 30° from every neighbour.
+
+Developers became a section in December 2026 (the owner's call), holding the
+HNT Price API, which moved out of HNT Holders, and the new Helium IoT API. No
+arc was free for it, so the blue-to-magenta range between Network's cyan (228)
+and Brand's orchid (342) was re-spaced to hold two sections. Its four cards run
+one after another on the page and every pair of them touches at some width
+(side by side, stacked at 3 columns or stacked at 2), so they need four hues
+30° apart: 240 and 270 for Developers, 300 and 330 for Holders, which leaves
+12° at each end (to cyan and to orchid, neither of which they touch). Each tone
+was regenerated at its new hue from the L and C of the one it replaced; only
+veHNT Positions visibly changed color (indigo to magenta), the others moved 4
+to 6°. The section order is forced too: Holders, Developers, Governance and
+Brand fill the last two rows at 3 columns, and Developers before Holders would
+put Holders' magenta against Brand, while Developers after Governance would put
+Council Emissions' sea green under LoRaWAN Traffic Map's jade. LoRaWAN Traffic Map took a second
 jade step (168) at the end of the Hotspot section for the same kind of reason:
 as a third Network Operators card it would touch both the teal (195) and the
 cyan (228) card at some width, and nothing inside that arc keeps 30° from

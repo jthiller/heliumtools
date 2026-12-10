@@ -315,10 +315,10 @@ traffic adds no RPC load. Framework: `pages/public/src/webmcp/CLAUDE.md`.
 ## Landing preview
 
 The card (`pages/public/src/pages/landing/previews/council-emissions.js`, slug
-`council-emissions`) sits in its own **Governance** section, after HNT Holders,
-on the sea green tone (`TONES.governance`, h 180). It isn't a fourth HNT
-Holders card because the palette has no room: Holders' arc is full at 30°
-steps, and every placement among them touches a same-hue card or crowds
+`council-emissions`) sits in its own **Governance** section, after Developers,
+on the sea green tone (`TONES.governance`, h 180). It was not made an HNT
+Holders card because the palette had no room: Holders' arc was full at 30°
+steps, and every placement among them touched a same-hue card or crowded
 Brand's orchid. h 180 is the one free gap, between jade (166) and teal (195),
 and the card touches neither at 3, 2 or 1 columns.
 
