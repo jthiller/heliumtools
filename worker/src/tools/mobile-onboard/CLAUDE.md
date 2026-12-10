@@ -145,7 +145,8 @@ iot-onboard one, while the artifact purge (`purgeExpiredArtifacts`) runs on the
   bin form** (b58check decode minus version byte and 4-byte checksum) must
   appear in `unsigned_msg` — the full b58 decode does NOT (version+checksum are
   not in the protobuf field). `unsigned_msg` must also start with the owner
-  field `0a2101<owner wallet hex>`, else 400.
+  field `0a2101<owner wallet hex>`, else 400 (`addGatewayNamesOwner()` in the
+  shared lib, the same check multi-gateway's issue makes).
 - `POST /onboard { owner, gateway, location }` — kta must exist (else 400
   `{ not_indexed }` — the frontend keeps polling /status), mobileInfo must not
   (`{ already_onboarded }`), DAS ownership gate (403), proactive DC check
@@ -232,6 +233,17 @@ CLI-generated token → the live ECC verifier co-signed it and the returned txn
 builder simulated against an already-onboarded Hotspot fails exactly at
 `Allocate: … already in use` on the derived mobile_info PDA — proving args,
 account order, and PDA seeds against the real account.
+
+**Re-run 2026-12-10**, after ECC verifier 0.1.3 and helium-entity-manager
+0.3.14 went live, through the production endpoints with throwaway gateway
+keys. A token with no owner, which is what the page built until then: the
+verifier refuses it (a bare 400, our 502). A token whose owner is the
+requesting wallet: co-signed, and the returned txn **simulated clean**
+(`IssueDataOnlyEntityV0` → `MintToCollectionV1`). The same token issued to
+another wallet: refused. `/update` for a converted network of the `nyc`
+showcase wallet **simulated clean**. Onboard was not re-run; that release did
+not change its instruction. The verifier's full rule is in iot-onboard's doc
+("Data-only issue and the ECC verifier").
 
 ## Certificate request format (`pages/public/src/mobile-onboard/certRequest.js`)
 

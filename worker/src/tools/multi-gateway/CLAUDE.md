@@ -48,8 +48,10 @@ upstream call and does not forward it to clients:
   for uplink/downlink the client spreads `data.metadata` into the packet
   (`packetWorker.js`), reading `rssi`, `spreading_factor`, `dev_addr`, `fcnt`,
   `frame_type`, `frequency`, `timestamp`
-- `POST /gateways/:mac/add` (`handlers/issue.js`, with the write key) — the
-  response is parsed for `unsigned_msg` + `gateway_signature`
+- `POST /gateways/:mac/add` (`handlers/issue.js`, with the write key), body
+  `{ owner, payer }`, both the wallet as a Helium key in base58 and not its
+  Solana address (see "Issue" under On-Chain Onboarding) — the response is
+  parsed for `unsigned_msg` + `gateway_signature`
 
 `/events`, `/gateways/:mac/packets`, and `/gateways/:mac/add` are not in the
 upstream README's endpoint list. Code comments in `hub.js` / `index.js` state the
@@ -99,7 +101,10 @@ upstream call and never forwards it to clients.
   IotInfo account (the location Option discriminant). Uses `fetchAccount` from
   the **hotspot-claimer** tool (`../hotspot-claimer/services/common.js`).
 - `POST /gateways/:mac/issue { owner }` — build the issue transaction (see
-  On-Chain flow). Returns `already_issued` if the keyToAsset PDA already exists.
+  On-Chain flow). `owner` is the wallet's Solana address. Returns
+  `already_issued` if the keyToAsset PDA already exists, and 500 with the
+  reason when the aggregator's add-gateway message does not name that wallet as
+  its owner.
 - `POST /gateways/:mac/onboard { owner, location, elevation, gain }` — build the
   onboard transaction. `location` is an H3 res-12 cell hex string; `gain` is dBi
   × 10; `elevation` is meters. Returns `already_onboarded` if IotInfo exists.
@@ -436,7 +441,12 @@ supports a `full` mode but this tool always builds data-only. Live tier costs:
 1. `findGateway` locates the gateway and its `public_key`.
 2. The worker calls the fork's `POST /gateways/:mac/add` (with the **write**
    key `MULTI_GATEWAY_WRITE_API_KEY`, falling back to `MULTI_GATEWAY_API_KEY`) to
-   get `{ unsigned_msg, gateway_signature }`.
+   get `{ unsigned_msg, gateway_signature }`. It sends `owner` and `payer` as
+   the wallet's **Helium key**: base58 of `0x01` then the 32 wallet bytes
+   (`heliumWalletKey()` in the shared lib), not the Solana address. The fork
+   base58-decodes both and writes the bytes into the add-gateway message as
+   given (`create_add_gateway_txn` in its `gateway_table.rs`), and the verifier
+   accepts only that form of owner (step 5).
 3. If the `keyToAsset` PDA already exists ⇒ `already_issued: true`, nothing to do.
 4. Build `issue_data_only_entity_v0` (Entity Manager program) reading
    `collection`/`merkleTree` from the on-chain `DataOnlyConfig` account at
@@ -445,7 +455,20 @@ supports a `full` mode but this tool always builds data-only. Live tier costs:
    (`https://ecc-verifier.web.helium.io/verify`) with the add-txn's
    `unsigned_msg` + `gateway_signature`; the verifier returns the partially-signed
    wire txn (the ECC keypair lives on the gateway, off-chain). Returns base64 for
-   the wallet to sign.
+   the wallet to sign. Since verifier 0.1.3 it co-signs a data-only issue only
+   when the message's owner is the instruction's recipient as a Helium key (the
+   full rule is in iot-onboard's doc, "Data-only issue and the ECC verifier"),
+   and answers anything else with a bare 400. So the worker first checks that
+   the fork's message names the wallet (`addGatewayNamesOwner()`), and answers
+   500 with the reason when it does not.
+
+Checked 2026-12-10 against the live verifier, with the fork's message rebuilt
+from its source: the 32-byte owner the worker sent until then is refused, and
+the Helium-key form (owner and payer) is co-signed. It has **not** been run
+through the deployed fork: every listed gateway was already issued. A
+`POST /gateways/<an issued mac>/issue` that answers `already_issued` shows the
+fork took the Helium-key `owner`; a 500 "Failed to get gateway add transaction"
+means it refused it.
 
 **Onboard** (`POST /onboard`):
 1. Read `keyToAsset` (must exist), `iotInfo` (must NOT exist), `DataOnlyConfig`.
@@ -523,6 +546,12 @@ ECC verification HTTP endpoint: `https://ecc-verifier.web.helium.io`.
 
 ## Gotchas
 
+- **The `/add` owner form is a contract between the worker and the fork.** The
+  worker sends the wallet's Helium key and the fork writes the bytes it is
+  sent. If the fork ever adds the tag byte itself, or starts requiring a
+  32-byte Solana address, change `handlers/issue.js` in the same step: the
+  verifier refuses an owner with a doubled or missing tag byte (the worker's
+  own check reports it first).
 - **gRPC-web OUI fetch fails in `wrangler dev`** (Miniflare is HTTP/1.1; the
   Helium config service needs HTTP/2). `getOuiCache` falls back to a live fetch on
   a KV miss, so a cold dev cache yields an empty OUI catalog locally.

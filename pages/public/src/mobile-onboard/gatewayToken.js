@@ -68,7 +68,9 @@ export function base64ToBytes(b64) {
  * bytes the gateway key signs and the ECC verifier checks (mirrors the CLI's
  * `add_tx.gateway_signature = vec![]; add_tx.encode_to_vec()`). Proto3 omits
  * empty/zero fields, so only populated fields are written, in field-number
- * order (matching prost).
+ * order (matching prost). The verifier also wants owner_signature and
+ * payer_signature empty and refuses a message that carries either; the
+ * wizard's own tokens never set them.
  */
 function encodeUnsignedMsg(txn) {
   const fields = { gateway: txn.gateway };
@@ -131,11 +133,12 @@ export function buildTokenFromPrivateKey(privateKey, walletBytes) {
 }
 
 /**
- * Decode + validate an onboarding token (browser-generated or pasted from
- * `helium-wallet hotspots add mobile token`). Verifies the embedded ed25519
- * gateway signature so a corrupted paste fails here instead of at the ECC
- * verifier. The token's owner must be `walletBytes` (the connected wallet's
- * 32-byte key): the ECC verifier refuses any other owner. Returns
+ * Decode + validate an onboarding token. Today that is only the wizard's own,
+ * read back from a draft. Verifies the embedded ed25519 gateway signature so a
+ * corrupted token fails here instead of at the ECC verifier. The token's owner
+ * must be `walletBytes` (the connected wallet's 32-byte key): the ECC verifier
+ * refuses any other owner, so a token from anywhere else (the `helium-wallet`
+ * CLI, say) parses only if it names this wallet. Returns
  * { gatewayB58, animalName, unsignedMsgHex, signatureHex }.
  */
 export function parseGatewayToken(tokenB64, walletBytes) {

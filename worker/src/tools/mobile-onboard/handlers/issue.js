@@ -3,6 +3,7 @@ import bs58 from "bs58";
 import { jsonResponse } from "../../../lib/response.js";
 import {
   ECC_VERIFIER_URL,
+  addGatewayNamesOwner,
   DATA_ONLY_CONFIG_KEY,
   CONFIG_COLLECTION_OFFSET,
   CONFIG_MERKLE_OFFSET,
@@ -24,8 +25,9 @@ import {
  * data-only entities use — data-only entities share the HNT-DAO config across
  * networks) and has the Helium ECC verifier co-sign it after checking the
  * gateway signature. The frontend derives unsigned_msg + gateway_signature
- * from the onboarding token (browser-generated or pasted from the
- * `helium-wallet hotspots add mobile token` CLI).
+ * from the onboarding token it built in the browser. A token from anywhere
+ * else (the `helium-wallet` CLI, say) is accepted only if it names `owner` as
+ * its owner.
  *
  * Adapted from multi-gateway/handlers/issue.js handleIssueAndOnboard — same
  * flow, but the add-gateway material arrives from the client instead of the
@@ -82,13 +84,10 @@ export async function handleIssue(request, env) {
     return jsonResponse({ error: "Invalid gateway" }, 400);
   }
 
-  // The verifier co-signs only when the message's owner (field 1, the first
-  // field written) is the recipient wallet as a Helium ed25519 MainNet key:
-  // tag 0x0a, length 0x21, key-type byte 0x01, then the 32 wallet bytes.
-  // Catch a token made for another wallet (or with no owner) here, with a
-  // clear message, before the verifier rejects it.
-  const ownerPrefixHex = `0a2101${ownerPubkey.toBuffer().toString("hex")}`;
-  if (!unsigned_msg.toLowerCase().startsWith(ownerPrefixHex)) {
+  // The verifier co-signs only when the message names the recipient wallet as
+  // its owner. Catch a token made for another wallet (or with no owner) here,
+  // with a clear message, before the verifier refuses it.
+  if (!addGatewayNamesOwner(unsigned_msg, ownerPubkey)) {
     return jsonResponse({ error: "unsigned_msg owner does not match owner. Create a new token with this wallet" }, 400);
   }
 

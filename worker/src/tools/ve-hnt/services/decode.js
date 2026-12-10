@@ -262,6 +262,9 @@ export function decodeDao(buf) {
  *   cumulative_not_emitted: u64 (8)
  *   not_emitted: u64 (8)
  *   smoothed_hnt_burned: u64 (8)
+ *   deployer_cap_hnt: u64 (8)
+ *   delegation_rewards_claimed: u64 (8)  (written by every claim_rewards_v1,
+ *     which caps an epoch's claims at delegation_rewards_issued; not read here)
  */
 /**
  * SubDaoEpochInfoV0 — helium-sub-daos/src/state.rs

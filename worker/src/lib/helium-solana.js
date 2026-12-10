@@ -19,6 +19,35 @@ import { mapLimit } from "./async.js";
 export const ECC_VERIFIER = new PublicKey("eccSAJM3tq7nQSpQTm8roxv4FPoipCkMsGizW2KBhqZ");
 export const ECC_VERIFIER_URL = "https://ecc-verifier.web.helium.io";
 
+/**
+ * A Solana wallet as a Helium binary key: the tag byte of an ed25519 MainNet
+ * key (0x01), then the 32 key bytes. An add-gateway message carries its owner
+ * in this form.
+ *
+ * @param {PublicKey} wallet
+ * @returns {Buffer} 33 bytes
+ */
+export function heliumWalletKey(wallet) {
+  return Buffer.concat([Buffer.from([0x01]), wallet.toBuffer()]);
+}
+
+/**
+ * Whether an unsigned add-gateway message (hex) names `wallet` as its owner.
+ *
+ * The ECC verifier co-signs a data-only issue only when the message's owner is
+ * the wallet that receives the Hotspot, written as heliumWalletKey. It answers
+ * anything else with a bare 400, so a caller checks first and says what is
+ * wrong. The owner is field 1 of the message and encoders write fields in
+ * order, so the message opens with tag 0x0a, length 0x21 (33), then the key.
+ *
+ * @param {string} unsignedMsgHex
+ * @param {PublicKey} wallet
+ */
+export function addGatewayNamesOwner(unsignedMsgHex, wallet) {
+  return typeof unsignedMsgHex === "string"
+    && unsignedMsgHex.toLowerCase().startsWith(`0a21${heliumWalletKey(wallet).toString("hex")}`);
+}
+
 // ---------------------------------------------------------------------------
 // Program IDs
 // ---------------------------------------------------------------------------

@@ -37,8 +37,11 @@ export const DaoCache = (env, fetcher) =>
   cachedAccount(env, "ve-hnt:dao", fetcher, DAO_CACHE_TTL);
 
 /**
- * Past-epoch cache: DAO epoch info for epochs < currentEpoch is immutable
- * once done_issuing_rewards = true. We key on the epoch number.
+ * Past-epoch cache, keyed on the epoch number. What decodeDaoEpochInfo reads
+ * (the reward and veHNT totals, the proposal snapshot) is fixed for an epoch
+ * < currentEpoch once done_issuing_rewards = true. The account itself still
+ * changes: every claim_rewards_v1 adds to its last field,
+ * delegation_rewards_claimed. Never read that field from this cache.
  */
 export const DaoEpochInfoCache = (env, epoch, fetcher) =>
   cachedAccount(env, `ve-hnt:daoEpoch:${epoch}`, fetcher, PAST_EPOCH_CACHE_TTL);
