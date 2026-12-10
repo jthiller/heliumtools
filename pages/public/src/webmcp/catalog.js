@@ -156,6 +156,14 @@ export const TOOL_CATALOG = [
     tools: ["get-lorawan-traffic-summary", "show-lorawan-traffic", "get-operator-hotspots"],
   },
   {
+    path: "/iot-api",
+    entry: "spa",
+    title: "Helium IoT API",
+    summary:
+      "Live documentation for the public, keyless Helium IoT API at api-iot.heliumtools.org: search Hotspots by name, look one up by public key, list the Hotspots in an H3 cell, network stats, vector map tiles (density, modeled coverage, LoRaWAN traffic), modeled coverage lookups and delivered traffic by operator (OUI). Every sample on the page is a real request. Read the whole reference as data, call any documented endpoint, or list the active Hotspots inside a bounding box with their latitude and longitude. Read-only; no wallet.",
+    tools: ["get-iot-api-reference", "call-iot-api", "find-active-hotspots-in-area"],
+  },
+  {
     path: "/brand",
     entry: "spa",
     title: "Brand Guidelines",

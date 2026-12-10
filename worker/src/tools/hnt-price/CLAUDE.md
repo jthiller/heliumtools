@@ -308,7 +308,7 @@ and warm well inside its safety TTL.
 
 One page, `HntPriceTool.jsx`, routed at `/hnt-price` **outside** `SolanaProvider`
 in `pages/public/src/main.jsx` — it is read-only and connects no wallet. Linked
-from the landing page's "HNT Holders" section. Client module is
+from the landing page's "Developers" section (beside the Helium IoT API). Client module is
 `pages/public/src/lib/hntPriceApi.js` (the usual `API_BASE` split: `/api/hnt-price`
 through the vite proxy in dev, `https://api.heliumtools.org/hnt-price` in prod),
 which also exports `PUBLIC_API_BASE`/`PUBLIC_WS_BASE` — the always-absolute

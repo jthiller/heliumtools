@@ -48,6 +48,7 @@ import hotspotClaimer from "./hotspot-claimer.js";
 import hotspotMap from "./hotspot-map.js";
 import lorawanTraffic from "./lorawan-traffic.js";
 import hntPrice from "./hnt-price.js";
+import iotApi from "./iot-api.js";
 import veHnt from "./ve-hnt.js";
 import l1Migration from "./l1-migration.js";
 import councilEmissions from "./council-emissions.js";
@@ -66,6 +67,7 @@ export const PREVIEWS = {
   "hotspot-map": hotspotMap,
   "lorawan-traffic": lorawanTraffic,
   "hnt-price": hntPrice,
+  "iot-api": iotApi,
   "ve-hnt": veHnt,
   "l1-migration": l1Migration,
   "council-emissions": councilEmissions,

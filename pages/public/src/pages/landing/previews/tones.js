@@ -4,8 +4,8 @@
 //   Wallet   rose 8           Network  teal 195, cyan 228, neutral stone
 //   Hotspot  orange 48, amber 80, green 134, jade 166, then orange 44,
 //            amber 75 and jade 168 as second shade steps
-//   Holders  azure 244, indigo 276, violet 306   Governance  sea green 180
-//   Brand    orchid 342
+//   Holders  violet 300, magenta 330   Developers  azure 240, indigo 270
+//   Governance  sea green 180          Brand       orchid 342
 //
 // `hue` is the OKLCH hue a tone was generated at; `null` marks a neutral (no
 // visible hue). Every card flows through one grid in ../sections.js order (3
@@ -123,24 +123,43 @@ const HOTSPOT = [
   },
 ];
 
+// The blue-to-magenta range (cyan 228 up to orchid 342) holds two sections. It
+// was re-spaced in December 2026 when Developers became a section: the four
+// cards run one after another on the page and all touch one another at some
+// width (side by side, stacked at 3 columns, stacked at 2), so they need four
+// hues 30° apart, and 240 / 270 / 300 / 330 is the set that leaves the most
+// room at both ends (12° from Mint Data Credits' cyan, 12° from Brand's
+// orchid, neither of which they touch). Each was regenerated at its new hue
+// from the L and C of the tone it replaces, per token.
 const HOLDERS = [
   {
-    // azure (HNT Price API)
-    hue: 244,
-    light: { g1: "#D2E8FB", g2: "#B5D7F5", glow: "#F0F8FF", ink: "#002944", shade: "39 104 152" },
-    dark: { g1: "#005A8E", g2: "#026BA8", glow: "#148AD3B3", ink: "#F6FBFF", shade: "0 17 32" },
+    // magenta (veHNT Positions): the one card whose color visibly moved (it was
+    // indigo 276). L and C per token are the midpoint of the old violet (306)
+    // and Brand's orchid (342), as sea green was made from jade and teal.
+    hue: 330,
+    light: { g1: "#F5DCF2", g2: "#ECC6E7", glow: "#FDF4FC", ink: "#391836", shade: "130 76 126" },
+    dark: { g1: "#7B3277", g2: "#90408B", glow: "#B559AEB3", ink: "#FEF8FD", shade: "27 6 25" },
   },
   {
-    // indigo (veHNT Positions)
-    hue: 276,
-    light: { g1: "#DBE1FE", g2: "#C4CDF9", glow: "#F4F6FE", ink: "#1E2248", shade: "84 93 156" },
-    dark: { g1: "#40469E", g2: "#4F56B7", glow: "#6873E1B3", ink: "#F9FAFF", shade: "10 12 37" },
+    // violet (L1 Migration): 6° down from its old 306.
+    hue: 300,
+    light: { g1: "#E8DFFC", g2: "#D9CAF7", glow: "#F8F5FF", ink: "#2C1D43", shade: "108 85 147" },
+    dark: { g1: "#603B93", g2: "#724AAA", glow: "#9164D3B3", ink: "#FBF9FF", shade: "19 9 34" },
+  },
+];
+
+const DEVELOPERS = [
+  {
+    // azure (HNT Price API): 4° down from the 244 it had as an HNT Holders card.
+    hue: 240,
+    light: { g1: "#D1E9FA", g2: "#B2D8F4", glow: "#F0F8FF", ink: "#002A41", shade: "30 105 150" },
+    dark: { g1: "#005B88", g2: "#006DA1", glow: "#008CCEB3", ink: "#F6FBFF", shade: "0 17 31" },
   },
   {
-    // violet (L1 Migration)
-    hue: 306,
-    light: { g1: "#EBDEFA", g2: "#DDC9F4", glow: "#F9F5FF", ink: "#2F1C41", shade: "113 83 144" },
-    dark: { g1: "#66388E", g2: "#7947A5", glow: "#9961CDB3", ink: "#FBF9FF", shade: "21 8 32" },
+    // indigo (Helium IoT API): the old veHNT indigo's L and C at 270.
+    hue: 270,
+    light: { g1: "#D8E2FE", g2: "#C0CFF9", glow: "#F3F6FE", ink: "#192348", shade: "77 95 157" },
+    dark: { g1: "#35499F", g2: "#435AB8", glow: "#5B77E2B3", ink: "#F8FAFF", shade: "7 13 37" },
   },
 ];
 
@@ -158,9 +177,9 @@ const GOVERNANCE = [
 const BRAND = [
   {
     // orchid: >= 30° from every card it touches: Council Emissions' sea green
-    // before it (162°), L1 Migration's violet above it at 2 columns (36°) and
-    // veHNT's indigo above it at 3 (66°). Wallet's rose is 26° away but they
-    // never touch.
+    // before it (162°), the Helium IoT API's indigo above it at 2 columns
+    // (72°) and the HNT Price API's azure above it at 3 (102°). Wallet's rose
+    // is 26° away and veHNT's magenta 12°, but it touches neither.
     hue: 342,
     light: { g1: "#FADCEE", g2: "#F2C5E0", glow: "#FFF3FA", ink: "#3C1730", shade: "137 74 115" },
     dark: { g1: "#833269", g2: "#99407C", glow: "#BF589DB3", ink: "#FFF8FC", shade: "29 5 21" },
@@ -177,7 +196,8 @@ export const SECTION_RULES = {
   wallet: { hue: 8, light: "#C8536F", dark: "#EF869B" },
   "network-operators": { hue: 210, light: "#0590A2", dark: "#00C0D7" },
   "hotspot-operators": { hue: 62, light: "#B96A00", dark: "#E5974C" },
-  "hnt-holders": { hue: 275, light: "#6875D8", dark: "#93A3FC" },
+  "hnt-holders": { hue: 315, light: "#A161BD", dark: "#CA91E3" },
+  developers: { hue: 255, light: "#3A81D7", dark: "#70ADFB" },
   governance: { hue: 180, light: "#029583", dark: "#1DC5AE" },
   brand: { hue: 342, light: "#BA5799", dark: "#E288C2" },
 };
@@ -185,4 +205,4 @@ export const SECTION_RULES = {
 // The description's ink strength per theme; must match landing.css --desc.
 export const DESC_INK = { light: 0.8, dark: 0.94 };
 
-export const TONES = { wallet: WALLET, network: NETWORK, hotspot: HOTSPOT, holders: HOLDERS, governance: GOVERNANCE, brand: BRAND };
+export const TONES = { wallet: WALLET, network: NETWORK, hotspot: HOTSPOT, holders: HOLDERS, developers: DEVELOPERS, governance: GOVERNANCE, brand: BRAND };
