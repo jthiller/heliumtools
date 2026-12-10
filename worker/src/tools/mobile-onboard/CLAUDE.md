@@ -47,14 +47,17 @@ brownfield `ManageDetail`. Steps 2–5 stay silent about Helium Plus by design.
    primitives live in the lean `gatewayKey.js` (`@noble/curves` ed25519 +
    `@helium/address` + `angry-purple-tiger`, NO protobuf) so the key-grind
    worker can reuse them; `gatewayToken.js` builds the signed token on top:
-   protobuf `blockchain_txn_add_gateway_v1 { gateway: <33-byte helium bin
-   address> }`, sign the encoded message with the gateway key, wrap in a
+   protobuf `blockchain_txn_add_gateway_v1 { owner: <0x01 + 32-byte connected
+   wallet key>, gateway: <33-byte helium bin address> }`, sign the encoded message with the gateway key, wrap in a
    `blockchain_txn` envelope, base64. **Verified field numbers** (helium/proto):
    owner=1, gateway=2, owner_signature=3, gateway_signature=4, payer=5,
    payer_signature=6, staking_fee=7, fee=8; envelope oneof `add_gateway = 1`.
-   `buildTokenFromPrivateKey(priv)` signs a chosen key and returns the token
+   `buildTokenFromPrivateKey(priv, walletBytes)` signs a chosen key and returns the token
    (the wizard generates keys via the grind worker and passes the chosen one
-   in). The private key is
+   in). The ECC verifier co-signs only when `owner` is the wallet that
+   receives the Hotspot, so a token is bound to the wallet that made it;
+   `parseGatewayToken(token, walletBytes)` refuses a token with no owner or
+   another wallet's owner (drafts made before the owner field must start over). The private key is
    used once and discarded — certificates are later signed by the *wallet*, so
    the gateway secret is never needed again. Do NOT reuse
    `iot-onboard/bleProto.js`'s `add_gateway_v1` — that is the BLE
@@ -141,7 +144,9 @@ iot-onboard one, while the artifact purge (`purgeExpiredArtifacts`) runs on the
   base64 for the wallet to sign + send. Input sanity: the gateway's **33-byte
   bin form** (b58check decode minus version byte and 4-byte checksum) must
   appear in `unsigned_msg` — the full b58 decode does NOT (version+checksum are
-  not in the protobuf field).
+  not in the protobuf field). `unsigned_msg` must also start with the owner
+  field `0a2101<owner wallet hex>`, else 400 (`addGatewayNamesOwner()` in the
+  shared lib, the same check multi-gateway's issue makes).
 - `POST /onboard { owner, gateway, location }` — kta must exist (else 400
   `{ not_indexed }` — the frontend keeps polling /status), mobileInfo must not
   (`{ already_onboarded }`), DAS ownership gate (403), proactive DC check
@@ -228,6 +233,17 @@ CLI-generated token → the live ECC verifier co-signed it and the returned txn
 builder simulated against an already-onboarded Hotspot fails exactly at
 `Allocate: … already in use` on the derived mobile_info PDA — proving args,
 account order, and PDA seeds against the real account.
+
+**Re-run 2026-12-10**, after ECC verifier 0.1.3 and helium-entity-manager
+0.3.14 went live, through the production endpoints with throwaway gateway
+keys. A token with no owner, which is what the page built until then: the
+verifier refuses it (a bare 400, our 502). A token whose owner is the
+requesting wallet: co-signed, and the returned txn **simulated clean**
+(`IssueDataOnlyEntityV0` → `MintToCollectionV1`). The same token issued to
+another wallet: refused. `/update` for a converted network of the `nyc`
+showcase wallet **simulated clean**. Onboard was not re-run; that release did
+not change its instruction. The verifier's full rule is in iot-onboard's doc
+("Data-only issue and the ECC verifier").
 
 ## Certificate request format (`pages/public/src/mobile-onboard/certRequest.js`)
 

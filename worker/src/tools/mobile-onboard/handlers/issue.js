@@ -3,6 +3,7 @@ import bs58 from "bs58";
 import { jsonResponse } from "../../../lib/response.js";
 import {
   ECC_VERIFIER_URL,
+  addGatewayNamesOwner,
   DATA_ONLY_CONFIG_KEY,
   CONFIG_COLLECTION_OFFSET,
   CONFIG_MERKLE_OFFSET,
@@ -15,7 +16,8 @@ import {
  * Body: {
  *   owner:             connected wallet (Solana base58) — payer + recipient
  *   gateway:           Helium-format entity key (the generated Hotspot pubkey)
- *   unsigned_msg:      hex — the AddGatewayV1 protobuf with signature fields cleared
+ *   unsigned_msg:      hex — the AddGatewayV1 protobuf with signature fields cleared;
+ *                      its owner field must be `owner` as a Helium ed25519 key
  *   gateway_signature: hex — the gateway key's ed25519 signature over unsigned_msg
  * }
  *
@@ -23,8 +25,9 @@ import {
  * data-only entities use — data-only entities share the HNT-DAO config across
  * networks) and has the Helium ECC verifier co-sign it after checking the
  * gateway signature. The frontend derives unsigned_msg + gateway_signature
- * from the onboarding token (browser-generated or pasted from the
- * `helium-wallet hotspots add mobile token` CLI).
+ * from the onboarding token it built in the browser. A token from anywhere
+ * else (the `helium-wallet` CLI, say) is accepted only if it names `owner` as
+ * its owner.
  *
  * Adapted from multi-gateway/handlers/issue.js handleIssueAndOnboard — same
  * flow, but the add-gateway material arrives from the client instead of the
@@ -79,6 +82,13 @@ export async function handleIssue(request, env) {
     }
   } catch {
     return jsonResponse({ error: "Invalid gateway" }, 400);
+  }
+
+  // The verifier co-signs only when the message names the recipient wallet as
+  // its owner. Catch a token made for another wallet (or with no owner) here,
+  // with a clear message, before the verifier refuses it.
+  if (!addGatewayNamesOwner(unsigned_msg, ownerPubkey)) {
+    return jsonResponse({ error: "unsigned_msg owner does not match owner. Create a new token with this wallet" }, 400);
   }
 
   try {

@@ -276,13 +276,23 @@ involved (it has no R2 binding); the browser fetches the `.img` directly.
     the panel makes the user pick before Issue and locks the cards afterwards.
 - **Data-only issue and the ECC verifier.** `issue_data_only_entity_v0` needs the
   ECC verifier's signature. The verifier (`ECC_VERIFIER_URL` `/verify`, source in
-  `helium-program-library/utils/ecc-sig-verifier`) takes the hex transaction, a
-  message and a signature, and signs when (a) the transaction is exactly
-  `[SetComputeUnitLimit, SetComputeUnitPrice, issue]` with itself as a read-only
-  signer, and (b) the signature verifies against the entity key in the issue
-  instruction. It does not parse the message, so the binding to the owner is the
-  worker's job: `issueDataOnly()` requires the signed `AddGatewayV1` to name the
-  requesting owner and Hotspot before it asks.
+  `helium-program-library/utils/ecc-sig-verifier`, on its `develop` branch)
+  takes the hex transaction, a message and a signature, and signs when (a) the
+  transaction is exactly `[SetComputeUnitLimit, SetComputeUnitPrice, issue]`
+  with itself as a read-only signer, (b) the signature verifies against the
+  entity key in the issue instruction, and, for a data-only issue since
+  verifier 0.1.3, (c) the message is the `AddGatewayV1` for this issue: its
+  three signature fields empty, its `gateway` that entity key, its `owner` an
+  ed25519 MainNet Helium key (`0x01`, then the 32 key bytes) equal to the
+  instruction's `recipient`, and the instruction's `dao` the HNT DAO. A maker
+  issue (`issue_entity_v0`) is still signed for any message its gateway
+  signed. Every refusal is a bare 400, so `issueDataOnly()` still requires the
+  signed `AddGatewayV1` to name the requesting owner and Hotspot before it
+  asks, to say which is wrong. A Hotspot writes its owner in that form itself;
+  the two tools that write the owner (mobile-onboard, multi-gateway) take it
+  from `heliumWalletKey()` in the shared lib. Checked 2026-12-10, the day the
+  rule was first seen live: both fixtures in `test/fixtures.js`, sent through
+  the production `/issue` in data-only mode, were co-signed.
 - **DC shortfall.** A payer short on DC fails the burn on chain as a bare
   `custom program error: 0x1` (SPL Token `InsufficientFunds`, surfaced through
   data-credits and helium-entity-manager). `/onboard`'s `insufficient_dc`

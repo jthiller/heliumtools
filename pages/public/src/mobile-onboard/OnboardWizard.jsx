@@ -135,7 +135,7 @@ export default function OnboardWizard({ onOpenGuide }) {
         }
         setStep("onboard");
       } else {
-        const parsed = parseGatewayToken(draft.token);
+        const parsed = parseGatewayToken(draft.token, publicKey.toBytes());
         setIssuePayload({ unsignedMsgHex: parsed.unsignedMsgHex, signatureHex: parsed.signatureHex });
         setStep("issue");
       }
@@ -199,6 +199,7 @@ export default function OnboardWizard({ onOpenGuide }) {
         <TokenStep
           gateway={gateway}
           token={token}
+          owner={publicKey}
           onToken={handleToken}
           onContinue={() => setStep("issue")}
         />
