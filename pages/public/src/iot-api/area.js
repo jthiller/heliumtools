@@ -1,4 +1,5 @@
-import { cellToChildren, getResolution, polygonToCellsExperimental, POLYGON_TO_CELLS_FLAGS } from "h3-js";
+import { cellToChildren, cellToParent, getResolution, polygonToCellsExperimental, POLYGON_TO_CELLS_FLAGS } from "h3-js";
+import { throwIfAborted } from "../lib/abort.js";
 
 // "Which Hotspots are active in this area?" answered with the one endpoint that
 // lists Hotspots by place: /v1/gateways/hex/{h3Index}. Pure (the fetcher is
@@ -10,6 +11,9 @@ export const HEX_ROW_CAP = 1000;
 
 /** Cells are never split finer than this: a res-8 cell is about 0.7 km². */
 const MAX_SPLIT_RES = 8;
+
+/** The box is covered at this resolution, then rolled up (see coverCells). */
+const COVER_RES = 8;
 
 /** Areas the worked example offers. bbox is [west, south, east, north]. */
 export const AREA_PRESETS = [
@@ -27,9 +31,19 @@ export function isBbox(bbox) {
 }
 
 /**
- * Every H3 cell of `res` that touches the box. The "overlapping" mode matters:
- * the default keeps only cells whose centre is inside, which drops the cells
- * along the edges and the Hotspots in them.
+ * The H3 cells of `res` to ask for, so that every Hotspot in the box comes back.
+ *
+ * The endpoint decides membership by ancestry: a Hotspot is "in" the res-5 cell
+ * that is the ancestor of its own res-12 cell. A cell's descendants do not stay
+ * inside its drawn outline, though. Along an edge they spill a few hundred
+ * metres into the neighbour, so covering the box with res-5 outlines misses
+ * Hotspots near the box's edge whose ancestor reaches the box only by that
+ * spill (a strip up to 250 m deep in the New York box). Covering finely and
+ * asking for each fine cell's ancestor follows the same rule the endpoint
+ * does, down to a res-8 cell's own spill (tens of metres).
+ *
+ * "Overlapping" keeps the fine cells along the box's edges; the default keeps
+ * only cells whose centre is inside.
  */
 export function coverCells(bbox, res) {
   const [w, s, e, n] = bbox;
@@ -39,10 +53,12 @@ export function coverCells(bbox, res) {
     [n, e],
     [n, w],
   ];
-  return polygonToCellsExperimental(ring, res, POLYGON_TO_CELLS_FLAGS.containmentOverlapping);
+  const fineRes = Math.max(res, COVER_RES);
+  const fine = polygonToCellsExperimental(ring, fineRes, POLYGON_TO_CELLS_FLAGS.containmentOverlapping);
+  return fineRes === res ? fine : [...new Set(fine.map((cell) => cellToParent(cell, res)))];
 }
 
-export function inBbox(bbox, lng, lat) {
+function inBbox(bbox, lng, lat) {
   return lng >= bbox[0] && lng <= bbox[2] && lat >= bbox[1] && lat <= bbox[3];
 }
 
@@ -55,32 +71,47 @@ export function isTruncated(rows) {
 }
 
 /**
+ * Where a scan starts and how many requests it keeps in flight, by the box's
+ * size. A city is a couple of dozen res-5 cells. A region would be hundreds,
+ * so it starts one resolution coarser (a seventh as many requests; any cell
+ * that answers full is split) and, since a coarse cell is a heavier query for
+ * the API, asks for fewer at once.
+ */
+export function scanPlan(bbox) {
+  const span = Math.max(bbox[2] - bbox[0], bbox[3] - bbox[1]);
+  return span <= 1 ? { res: 5, concurrency: 4 } : { res: 4, concurrency: 2 };
+}
+
+/**
  * Collect the active Hotspots inside a box.
  *
- * Covers the box with cells of `res`, asks `fetchHex(cell)` for each (a few at
- * a time), splits any cell whose answer was truncated into its children, and
+ * Covers the box with H3 cells, asks `fetchHex(cell)` for each (a few at a
+ * time), splits any cell whose answer was truncated into its children, and
  * keeps the active, located Hotspots that fall inside the box, once each.
+ * `res` and `concurrency` default to scanPlan(bbox).
  *
- * `onProgress({ done, total, hotspots })` runs after every response.
- * @returns {Promise<{hotspots: object[], requests: number, cells: string[]}>}
+ * `onProgress({ done, total, hotspots })` runs after every round.
+ * @returns {Promise<{hotspots: object[], requests: number}>}
  */
-export async function scanArea({ bbox, res = 5, fetchHex, onProgress, signal, concurrency = 4 }) {
+export async function scanArea({ bbox, fetchHex, onProgress, signal, ...plan }) {
+  const { res, concurrency } = { ...scanPlan(bbox), ...plan };
   const queue = coverCells(bbox, res);
-  const cells = [...queue];
   const seen = new Map();
   let done = 0;
   let total = queue.length;
 
-  async function worker() {
-    while (queue.length > 0) {
-      if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
-      const cell = queue.shift();
-      const rows = await fetchHex(cell, { signal });
-      done += 1;
+  // In rounds, not a pool of workers: a cell that answers truncated adds its
+  // children to the queue, and workers that had already found the queue empty
+  // would leave them to whichever worker was still running.
+  while (queue.length > 0) {
+    throwIfAborted(signal);
+    const round = queue.splice(0, concurrency);
+    const answers = await Promise.all(round.map((cell) => fetchHex(cell, { signal })));
+    answers.forEach((rows, i) => {
+      const cell = round[i];
       if (isTruncated(rows) && getResolution(cell) < MAX_SPLIT_RES) {
         const children = cellToChildren(cell, getResolution(cell) + 1);
         queue.push(...children);
-        cells.push(...children);
         total += children.length;
       }
       for (const row of rows) {
@@ -89,29 +120,35 @@ export async function scanArea({ bbox, res = 5, fetchHex, onProgress, signal, co
         if (!inBbox(bbox, loc.lng, loc.lat)) continue;
         seen.set(row.address, { address: row.address, name: row.name, lat: loc.lat, lng: loc.lng, hex: loc.hex });
       }
-      onProgress?.({ done, total, hotspots: seen.size });
-    }
+    });
+    done += round.length;
+    onProgress?.({ done, total, hotspots: seen.size });
   }
 
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, queue.length)) }, worker));
-  return { hotspots: [...seen.values()], requests: done, cells };
+  return { hotspots: [...seen.values()], requests: done };
 }
-
-const CSV_COLUMNS = ["address", "name", "lat", "lng", "hex"];
 
 function csvCell(value) {
   const text = value == null ? "" : String(value);
   return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-/** Hotspot rows ({address, name, lat, lng, hex}) as CSV with a header line. */
+/**
+ * Rows of one shape as CSV with a header line. The columns are the first row's
+ * keys, in order, so a row builder decides what the file holds.
+ */
 export function toCsv(rows) {
-  const lines = [CSV_COLUMNS.join(",")];
-  for (const row of rows) lines.push(CSV_COLUMNS.map((column) => csvCell(row[column])).join(","));
+  if (rows.length === 0) return "";
+  const columns = Object.keys(rows[0]);
+  const lines = [columns.join(",")];
+  for (const row of rows) lines.push(columns.map((column) => csvCell(row[column])).join(","));
   return `${lines.join("\n")}\n`;
 }
 
-/** Flatten API Hotspot objects (nested location) to the CSV's row shape. */
+/**
+ * API Hotspot objects (nested location) as flat rows. Unlike a scan's rows,
+ * these keep `status`: a hex lists active and inactive Hotspots together.
+ */
 export function flattenHotspots(gateways) {
   return gateways.map((g) => ({
     address: g.address,

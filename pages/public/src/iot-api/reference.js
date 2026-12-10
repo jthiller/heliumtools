@@ -1,6 +1,8 @@
+import { IOT_STATUS_API_BASE } from "../lib/iotStatusApi.js";
+
 // The Helium IoT API reference, as plain data: rendered by IotApiDocs.jsx and
 // returned to agents by the page's `get-iot-api-reference` WebMCP tool, so the
-// page and the tool can never describe two different APIs. No React, no fetch.
+// page and the tool can never describe two different APIs. No React.
 //
 // The service is helium-iot-service (a private repo); its docs/API.md is the
 // source this file is kept true to. Every sample on the page is a real call,
@@ -9,7 +11,8 @@
 // Copy rules (the site's): the API says "gateways", prose says Hotspots. No em
 // dashes.
 
-export const IOT_API_BASE = "https://api-iot.heliumtools.org";
+/** The one host: the same constant the site's own client of this API uses. */
+export const IOT_API_BASE = IOT_STATUS_API_BASE;
 
 // Defaults for the samples. Central London, chosen because the question this
 // page most often answers is "which Hotspots are active in this area".
@@ -24,7 +27,7 @@ export const SAMPLE = {
 };
 
 /** The shape every Hotspot-returning endpoint shares. */
-export const GATEWAY_FIELDS = [
+const GATEWAY_FIELDS = [
   ["address", "string", "The Hotspot's public key (base58). The id every other endpoint takes."],
   ["name", "string", "Its three-word animal name, title case."],
   ["capabilities", "object", "iot and fullHotspot booleans."],
@@ -52,7 +55,7 @@ export const GROUPS = [
         path: "/v1/gateways",
         title: "Search by name",
         use: "Find Hotspots by their three-word name.",
-        params: [{ name: "name", in: "query", default: SAMPLE.name, label: "name", hint: "Up to three words" }],
+        params: [{ name: "name", in: "query", default: SAMPLE.name, hint: "Up to three words" }],
         notes: [
           "Each word is spell-corrected, so a near miss still matches. Up to three words are read.",
           "Returns at most 20 Hotspots, best match first, then active ones first.",
@@ -64,10 +67,11 @@ export const GROUPS = [
       },
       {
         id: "gateway",
+        answers: { 404: "No Hotspot has this address, or the address is malformed." },
         path: "/v1/gateways/{address}",
         title: "One Hotspot",
         use: "Look up a single Hotspot by its public key: where it is, whether it is active, and how much LoRaWAN traffic it delivered.",
-        params: [{ name: "address", in: "path", default: SAMPLE.address, label: "address", hint: "Base58 public key", wide: true }],
+        params: [{ name: "address", in: "path", default: SAMPLE.address, hint: "Base58 public key", wide: true }],
         notes: [
           "status 0 means the Hotspot connected during the most recent reported day. It is not an online-right-now flag: the source lands once per UTC day.",
           "dataThrough is the newest timestamp in that daily feed (ISO 8601). A Hotspot created after it has not been reported on yet, so treat it as still setting up, not inactive. It can be null when the freshness record is unavailable.",
@@ -92,7 +96,7 @@ export const GROUPS = [
         path: "/v1/gateways/hex/{h3Index}",
         title: "Hotspots in a hex",
         use: "List every Hotspot inside an H3 cell. This is the way to ask for the Hotspots in an area.",
-        params: [{ name: "h3Index", in: "path", default: SAMPLE.hexRes7, label: "h3Index", hint: "Any H3 cell" }],
+        params: [{ name: "h3Index", in: "path", default: SAMPLE.hexRes7, hint: "Any H3 cell" }],
         notes: [
           "Takes a cell of any resolution, in either case. Resolution 12 or coarser returns everything inside it; 13 to 15 is read as its resolution 12 parent.",
           "At most 1,000 Hotspots, active ones first. If a response has 1,000 rows and the last one is still active, the cell holds more: ask for its children instead.",
@@ -166,6 +170,7 @@ export const GROUPS = [
     endpoints: [
       {
         id: "tiles-density",
+        answers: { 404: "This layer is not published right now, so its tiles answer 204." },
         path: "/v1/hg.gateways-rewarded-r8.points.json",
         tilePath: "/v1/hg.gateways-rewarded-r8.{points|hexes}/{z}/{x}/{y}.pbf",
         title: "Hotspot density",
@@ -187,6 +192,7 @@ export const GROUPS = [
       },
       {
         id: "tiles-coverage",
+        answers: { 404: "This layer is not published right now, so its tiles answer 204." },
         path: "/v1/hg.iot-modeled-coverage.hexes.json",
         tilePath: "/v1/hg.iot-modeled-coverage.hexes/{z}/{x}/{y}.pbf",
         title: "Modeled coverage",
@@ -210,6 +216,7 @@ export const GROUPS = [
       },
       {
         id: "tiles-utilization",
+        answers: { 404: "This layer is not published right now, so its tiles answer 204." },
         path: "/v1/hg.iot-oui-utilization.points.json",
         tilePath: "/v1/hg.iot-oui-utilization.{points|hexes}/{z}/{x}/{y}.pbf",
         title: "LoRaWAN traffic",
@@ -245,7 +252,7 @@ export const GROUPS = [
         path: "/v1/coverage/iot/hex/{h3Index}",
         title: "Who covers a hex",
         use: "The Hotspots whose modeled coverage reaches a cell, strongest first.",
-        params: [{ name: "h3Index", in: "path", default: SAMPLE.hexRes8, label: "h3Index", hint: "H3 cell, resolution 5 to 15" }],
+        params: [{ name: "h3Index", in: "path", default: SAMPLE.hexRes8, hint: "H3 cell, resolution 5 to 15" }],
         notes: [
           "rssi is the modeled signal, in dBm, that Hotspot produces in this cell: the number the tiles' best_rssi takes the maximum of.",
           "Takes any resolution from 5 to 15. Finer than 8 is read as its resolution 8 parent; 5 to 7 folds every resolution 8 cell inside it and keeps each Hotspot's strongest. Coarser than 5 answers [].",
@@ -263,10 +270,11 @@ export const GROUPS = [
       },
       {
         id: "gateway-coverage",
+        answers: { 404: "No Hotspot has this address." },
         path: "/v1/gateways/{address}/iot/coverage",
         title: "One Hotspot's footprint",
         use: "Every cell a Hotspot's modeled coverage reaches.",
-        params: [{ name: "address", in: "path", default: SAMPLE.address, label: "address", hint: "Base58 public key", wide: true }],
+        params: [{ name: "address", in: "path", default: SAMPLE.address, hint: "Base58 public key", wide: true }],
         notes: [
           "Resolution 8 cells in ascending H3 order. Typically 30 to 400 of them; the Hotspot's own cell is always present.",
           "200 with [] when the Hotspot exists but has no model: it is inactive, has no asserted location, or has not been reached by a build yet.",
@@ -290,12 +298,13 @@ export const GROUPS = [
     endpoints: [
       {
         id: "gateway-utilization",
+        answers: { 404: "No Hotspot has this address, or the address is malformed." },
         path: "/v1/gateways/{address}/iot/utilization",
         title: "One Hotspot's traffic",
         use: "A Hotspot's delivered uplinks by operator over 1, 7 and 30 days, and optionally day by day.",
         params: [
-          { name: "address", in: "path", default: SAMPLE.address, label: "address", hint: "Base58 public key", wide: true },
-          { name: "series", in: "query", default: "1", label: "series", hint: "1 adds the daily rows", optional: true },
+          { name: "address", in: "path", default: SAMPLE.address, hint: "Base58 public key", wide: true },
+          { name: "series", in: "query", default: "1", hint: "1 adds the daily rows", optional: true },
         ],
         notes: [
           "Every window ends on dataThrough, a data day. 1d is that day alone, 7d the seven days ending on it.",
@@ -317,6 +326,7 @@ export const GROUPS = [
       },
       {
         id: "utilization-index",
+        answers: { 404: "No traffic build is published right now." },
         path: "/v1/iot/utilization",
         title: "The traffic index",
         use: "One call that describes the published build: its dates, the network totals, every operator's totals, and where the GeoJSON files are.",
@@ -343,13 +353,14 @@ export const GROUPS = [
       },
       {
         id: "utilization-geojson",
+        answers: { 404: "This operator has no file (none of its Hotspots has a location), or the layer is unpublished. Treat it as an empty collection." },
         path: "/v1/iot/utilization/oui/{oui}.geojson",
         title: "GeoJSON per operator",
         use: "One operator's Hotspots as GeoJSON points with their packet counts, for drawing your own map.",
-        params: [{ name: "oui", in: "path", default: SAMPLE.oui, label: "oui", hint: "An id from files.ouis" }],
+        params: [{ name: "oui", in: "path", default: SAMPLE.oui, hint: "An id from files.ouis" }],
         notes: [
           "Each point is a located Hotspot with address, packets1d, packets7d and packets30d, so one file serves a 1, 7 or 30 day selector.",
-          "/v1/iot/utilization/gateways.geojson is the whole network in one file (about 15 MB compressed): address, packets30d, ouiCount and ouis.",
+          "/v1/iot/utilization/gateways.geojson is the whole network in one file (about 4 MB compressed, 15 MB of JSON): address, packets30d, ouiCount and ouis.",
           "Coordinates are [lng, lat] from the asserted location. There are no names; join on address.",
           "Served gzip-compressed. Browsers and curl --compressed decode it; a raw HTTP client has to gunzip. ETags are honoured, so If-None-Match answers 304.",
           "404, never cached, for an operator with no file and while the layer is unpublished. Treat it as an empty collection.",
@@ -384,12 +395,13 @@ export const GROUPS = [
       },
       {
         id: "oui-daily",
+        answers: { 404: "The OUI must be a number." },
         path: "/v1/iot/ouis/{oui}/daily",
         title: "One operator, day by day",
         use: "An operator's history: one row per day of data, newest first.",
         params: [
-          { name: "oui", in: "path", default: SAMPLE.ouiDaily, label: "oui", hint: "Numeric OUI id" },
-          { name: "days", in: "query", default: "60", label: "days", hint: "Default 90, at most 365", optional: true },
+          { name: "oui", in: "path", default: SAMPLE.ouiDaily, hint: "Numeric OUI id" },
+          { name: "days", in: "query", default: "60", hint: "Default 90, at most 365", optional: true },
         ],
         notes: [
           "gateways, packets and freePackets are the day's own figures.",
@@ -441,6 +453,24 @@ export const GROUPS = [
       },
     ],
   },
+];
+
+/** The words the reference leans on. [term, meaning, link?]. */
+export const VOCABULARY = [
+  ["Gateway", "The API's word for a Hotspot. Each has an address (its public key) and a three-word name."],
+  [
+    "Active",
+    "status 0: the Hotspot connected to the Helium Packet Router during the most recent reported day. It is not an online-right-now flag; the source lands once per UTC day.",
+  ],
+  [
+    "H3 cell",
+    "Places are hexagons from the H3 grid, written as 15 hex characters. Higher resolution means smaller: a resolution 5 cell is about 250 km², resolution 8 about 0.7 km², resolution 12 about 300 m².",
+    "https://h3geo.org",
+  ],
+  [
+    "OUI",
+    "The id a network operator registers on Helium to receive its devices' traffic. Traffic is counted per Hotspot per OUI, and the API returns the numbers only, never organisation names.",
+  ],
 ];
 
 /** Things that are true of every endpoint. */

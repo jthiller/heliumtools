@@ -13,47 +13,59 @@ The page's point is that a reader sees what an endpoint returns before reading a
 
 ## Files
 
-- `reference.js`: the whole reference as plain data (no React, no fetch). `GROUPS` holds every endpoint: path, parameters with sample defaults, notes, response fields and which renderer draws it. Also `BASICS`, `CADENCE`, `STATUS_CODES`, `buildPath`, `defaultValues`. The page and the `get-iot-api-reference` agent tool both read it, so they cannot describe two APIs.
+- `reference.js`: the whole reference as plain data (no React). `GROUPS` holds every endpoint: path, parameters with sample defaults, notes, what its error statuses mean (`answers`), response fields and which renderer draws it. Also `BASICS`, `VOCABULARY`, `CADENCE`, `STATUS_CODES`, `buildPath`, `defaultValues`. The page and the agent tools both read it, so they cannot describe two APIs. The host is `lib/iotStatusApi.js`'s constant, re-exported.
 - `IotApiDocs.jsx`: the page. `Playground` (parameter inputs, Run, the request line, status / time / size / cache headers, the renderer, the trimmed JSON), `EndpointSection`, `AreaExample` (the worked example), the side nav, the live strip at the top.
 - `visuals.jsx`: one renderer per endpoint, registered in `VISUALS` by the `visual` key in `reference.js`.
-- `SampleMap.jsx`: the MapLibre map every renderer uses (below).
+- `SampleMap.jsx`: the MapLibre map every renderer uses (below), and `useInView`.
 - `area.js`: the "active Hotspots in a bounding box" scan, CSV export and presets. Pure (the fetcher is injected), tested in `area.test.js`.
-- `client.js`: `callApi` (a raw GET that returns status, timing, headers and parsed body), `fetchHexHotspots`, `trimForDisplay`.
+- `client.js`: `callApi` (a raw GET that returns status, timing, headers and parsed body), `fetchHexHotspots` (with retries), `trimForDisplay`. Tested in `client.test.js` against a stubbed `fetch`.
 - `webmcpTools.js`: the page's agent tools.
 
 `lib/iotStatusApi.js` is the client the other tools use; it normalizes responses. This page deliberately does not use it: docs show what came back as it came back.
 
 ## Adding or changing an endpoint
 
-1. Add or edit its entry in `reference.js` (`GROUPS`). `id` is its anchor and its key for cross-sample links; `params[].default` is what runs on scroll, so pick a value that returns something worth looking at.
-2. If it needs a new picture, add a renderer to `visuals.jsx` and register it in `VISUALS`. A renderer gets `{ data, status, values, endpoint, send, rerun }` and must return a short `Note` for its empty, 404 and unpublished answers, because those are documented behavior too.
+1. Add or edit its entry in `reference.js` (`GROUPS`). `id` is its anchor, its key for cross-sample links and the name agents call it by; `params[].default` is what runs on scroll, so pick a value that returns something worth looking at. Put what a documented error status means in `answers` (`{ 404: "…" }`).
+2. If it needs a new picture, add a renderer to `visuals.jsx` and register it in `VISUALS`. A renderer gets `{ data, values, endpoint, send, rerun }` for a successful response only, and must return a short `Note` for the endpoint's empty and unpublished 200 answers, because those are documented behavior too.
 3. Check it against the live API. The page is its own test: a wrong claim sits next to the response that contradicts it.
 
 ## Samples
 
 - A sample runs once when it first comes within 200px of the screen (`useFirstSight`), then on Run. Every request is a GET the edge caches for 5 minutes, so scrolling the page costs the service little.
-- `send(endpointId, values)` (from `SamplesContext`) hands values to another sample, runs it and scrolls to it: "Look up" on a search result, a click on a tile hex, "History" on an operator row. `rerun(values)` re-runs the same sample (the coverage map's click).
+- `send(endpointId, values)` hands values to another sample, runs it and scrolls to it: "Look up" on a search result, a click on a tile hex, "History" on an operator row. `rerun(values)` re-runs the same sample (the coverage map's click). `SamplesContext` is a registry of handlers, not state: each `Playground` registers how it takes values, so a send renders only the sample that receives it. A sample that a send has already run does not run again when the scroll brings it into view.
+- An error status is handled once, in `Playground`: a banner with the status and the endpoint's `answers` text (or a generic line), and the JSON body opened. Renderers never see an error body. A renderer that throws on a response it did not expect is caught by `RenderGuard`, which falls back for that sample alone.
+- The route is a lazy chunk, so the browser's own jump to `#section` finds nothing on a cold load; `IotApiDocs` scrolls to `location.hash` once it mounts. Section ids are the endpoint ids, the group ids, `basics`, `freshness`, `area` and `errors`.
 - The defaults are central London (`SAMPLE` in `reference.js`). If the sample Hotspot ever stops existing or goes unmodeled, its samples show the documented empty answer rather than break; pick another from `/v1/gateways/hex/{SAMPLE.hexRes7}`.
 - The GeoJSON sample defaults to a small operator (OUI 3000, about 40 KB). Do not default it to a large one: the biggest file is about 2 MB compressed.
 
 ## Maps
 
-- `SampleMap` mounts its MapLibre map only while it is within 600px of the screen and unmounts it when scrolled away. The page has about ten maps and browsers allow roughly sixteen WebGL contexts; without this the early maps go blank as later ones load.
-- Scroll-wheel zoom is off so a page of maps does not trap scrolling. Zoom with the buttons, a pinch or a double click.
+- `SampleMap` mounts its MapLibre map only while it is within 600px of the screen and unmounts it when scrolled away. The page has about ten maps and browsers allow roughly sixteen WebGL contexts; without this the early maps go blank as later ones load. The camera the reader left a map at is kept in a ref and restored on remount (a hex click sends them to another sample and back), unless the map's `bounds` changed.
+- `cooperativeGestures` is on so a page of maps does not trap scrolling: the wheel and a one-finger drag scroll the page. Zooming takes ctrl or cmd with the wheel (which is what a trackpad pinch sends), two fingers on a touch screen, the buttons or a double click.
+- `onHover` and `onZoom` are called only when the feature under the pointer, or the zoom to one decimal, changes. A renderer may set state from them without re-rendering its map per frame.
 - The tile maps draw straight from the API's tile URLs with a MapLibre `vector` source, points below zoom 8 and hexes from 8, matching what the TileJSON advertises. The coverage `points` tileset was retired; only `hg.iot-modeled-coverage.hexes` exists.
 - Signal colors are viridis (`RSSI_STOPS`), readable on both basemaps.
 
 ## Worked example: active Hotspots in an area
 
-The question people actually bring (a city's or a country's active Hotspot locations) has no single endpoint. `scanArea` covers a bounding box with H3 resolution 5 cells (`polygonToCellsExperimental` in overlapping mode, so edge cells are not dropped), calls `/v1/gateways/hex/{cell}` four at a time, keeps rows with `status === 0` that fall inside the box, and dedupes by address. The endpoint returns at most 1,000 rows, active first, so a full response whose last row is still active is split into its seven children (`isTruncated`). London is 21 requests and about 1,200 Hotspots. The result downloads as CSV or GeoJSON, and the same loop is printed as a copyable script.
+The question people actually bring (a city's or a country's active Hotspot locations) has no single endpoint. `scanArea` covers a bounding box with H3 cells, calls `/v1/gateways/hex/{cell}` for each, keeps rows with `status === 0` that fall inside the box, and dedupes by address. London is 22 requests and about 1,200 Hotspots. The result downloads as CSV or GeoJSON, and the same loop is printed as a copyable script (`AREA_SNIPPET`; keep it in step with `area.js`).
+
+What the scan has to get right, each pinned in `area.test.js` or `client.test.js`:
+
+- **The cover follows ancestry, not outlines** (`coverCells`). The endpoint files a Hotspot under the res-5 ancestor of its res-12 cell, and a cell's descendants spill a few hundred metres past its drawn outline. Covering the box with res-5 outlines misses Hotspots near the box's edge (a strip up to 250 m deep in the New York box). So the box is covered at res 8, in overlapping mode, and each fine cell's ancestor is asked for.
+- **A full answer is split** (`isTruncated`). The endpoint returns at most 1,000 rows, active first, so a full response whose last row is still active is asked again as its seven children.
+- **Rounds, not a worker pool.** Children are queued after their parent answers; workers that had already seen an empty queue would leave them to one straggler.
+- **Size sets the plan** (`scanPlan`). A box up to 1° a side starts at res 5, four requests at a time. A larger one starts at res 4 with two at a time: a seventh as many requests, and a coarse cell is a heavier query for the API (six coarse cells at once once drew a 500 from it).
+- **A 5xx is retried** (`fetchHexHotspots`: three tries, 400 ms then 1.2 s apart). One failure would otherwise discard the whole scan. A 4xx and the caller's own cancellation are not retried.
+- **A CSV's columns are its rows' keys** (`toCsv`). A scan's rows are active by construction; a hex's rows (`flattenHotspots`) carry `status`, because a hex lists active and inactive Hotspots together.
 
 ## WebMCP
 
 Three read-only tools from `webmcpTools.js` (`iotApiTools`), listed in `webmcp/catalog.js`:
 
 - `get-iot-api-reference`: the whole reference from `reference.js` as data, with an example URL per endpoint.
-- `call-iot-api`: one GET to a `/v1/...` path or `/health` (validated; `/internal` is unreachable). Arrays and GeoJSON features are capped at 50 in the result.
-- `find-active-hotspots-in-area`: `scanArea` for a named area or a bbox of at most 3 degrees per side, paged with `offset`/`limit` (at most 200) and `pagination.nextOffset`, sorted by address so offsets are stable.
+- `call-iot-api`: one GET to a documented endpoint, as `{ endpoint, params }`: `endpoint` is an id from the reference (the schema's enum) and `params` its parameters by name. The path comes from `buildPath`, never from the agent, so the tool reaches only what the page documents. `buildPath` percent-encodes each parameter; the two values encoding cannot disarm, `.` and `..`, are refused in `validate`. Arrays and GeoJSON features are capped at 50 in the result, with a `truncated` note.
+- `find-active-hotspots-in-area`: `scanArea` for a named area or a bbox of at most 3 degrees per side (about 100 requests at most), paged with `offset`/`limit` (at most 200) and `pagination` (`offset`, `limit`, `total`, `returned`, `nextOffset`), sorted by address so offsets are stable. One scan per box is shared for five minutes (`dedupeAsync`), so the pages of an answer do not each repeat it.
 
 Framework: `pages/public/src/webmcp/CLAUDE.md`.
 

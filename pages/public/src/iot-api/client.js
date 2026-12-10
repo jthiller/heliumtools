@@ -1,4 +1,4 @@
-import { withTimeout } from "../lib/abort.js";
+import { abortableDelay, throwIfAborted, withTimeout } from "../lib/abort.js";
 import { IOT_API_BASE } from "./reference.js";
 
 // The docs page's own caller. Unlike lib/iotStatusApi.js (which normalizes
@@ -36,11 +36,32 @@ export async function callApi(path, { signal } = {}) {
   return { url, status: res.status, ok: res.ok, ms, headers, data, bytes: text.length };
 }
 
-/** The Hotspots in one H3 cell (the area scan's fetcher). Throws off a 200. */
+/** Waits before a second and a third try of a request that failed. */
+const RETRY_DELAYS_MS = [400, 1200];
+
+/**
+ * The Hotspots in one H3 cell (the area scan's fetcher).
+ *
+ * A scan is dozens of requests and one failure would discard all of it, so a
+ * 5xx or a dropped connection is tried again: the API's 500s are transient. A
+ * 4xx is not retried (it will not change), and neither is the caller's own
+ * cancellation.
+ */
 export async function fetchHexHotspots(cell, { signal } = {}) {
-  const res = await callApi(`/v1/gateways/hex/${cell}`, { signal });
-  if (!res.ok || !Array.isArray(res.data)) throw new Error(`HTTP ${res.status} for ${cell}`);
-  return res.data;
+  for (let attempt = 0; ; attempt += 1) {
+    let res = null;
+    try {
+      res = await callApi(`/v1/gateways/hex/${cell}`, { signal });
+    } catch (err) {
+      throwIfAborted(signal);
+      if (attempt >= RETRY_DELAYS_MS.length) throw err;
+    }
+    if (res?.ok && Array.isArray(res.data)) return res.data;
+    if (res && (res.status < 500 || attempt >= RETRY_DELAYS_MS.length)) {
+      throw new Error(`HTTP ${res.status} for ${cell}`);
+    }
+    await abortableDelay(RETRY_DELAYS_MS[attempt], signal);
+  }
 }
 
 const MAX_ARRAY = 3;
@@ -52,22 +73,22 @@ const MAX_ARRAY = 3;
  */
 export function trimForDisplay(value) {
   let trimmed = false;
-  function walk(node, depth) {
+  function walk(node) {
     if (Array.isArray(node)) {
       const flat = node.every((item) => item === null || typeof item !== "object");
       const limit = flat ? 12 : MAX_ARRAY;
       if (node.length > limit) {
         trimmed = true;
-        return [...node.slice(0, limit).map((item) => walk(item, depth + 1)), `… ${node.length - limit} more`];
+        return [...node.slice(0, limit).map(walk), `… ${node.length - limit} more`];
       }
-      return node.map((item) => walk(item, depth + 1));
+      return node.map(walk);
     }
     if (node && typeof node === "object") {
-      return Object.fromEntries(Object.entries(node).map(([key, item]) => [key, walk(item, depth + 1)]));
+      return Object.fromEntries(Object.entries(node).map(([key, item]) => [key, walk(item)]));
     }
     return node;
   }
-  return { value: walk(value, 0), trimmed };
+  return { value: walk(value), trimmed };
 }
 
 export function formatBytes(bytes) {

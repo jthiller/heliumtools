@@ -1,17 +1,17 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Component, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Source, Layer } from "react-map-gl/maplibre";
-import { ArrowDownTrayIcon, ArrowPathIcon, PlayIcon } from "@heroicons/react/24/outline";
+import { ArrowPathIcon, PlayIcon } from "@heroicons/react/24/outline";
 import Header from "../components/Header.jsx";
 import CopyButton from "../components/CopyButton.jsx";
 import StatusBanner from "../components/StatusBanner.jsx";
-import { downloadTextFile } from "../lib/download.js";
+import { prefersReducedMotion } from "../lib/useReducedMotion.js";
 import { useWebMcpTools } from "../webmcp/useWebMcpTools.js";
 import { iotApiTools } from "./webmcpTools.js";
-import SampleMap from "./SampleMap.jsx";
+import SampleMap, { useInView } from "./SampleMap.jsx";
 import { AREA_PRESETS, scanArea, toCsv } from "./area.js";
 import { callApi, fetchHexHotspots, formatBytes, trimForDisplay } from "./client.js";
-import { BASICS, CADENCE, GROUPS, IOT_API_BASE, STATUS_CODES, buildPath, defaultValues } from "./reference.js";
-import { ACTIVE, Figure, Note, VISUALS, fmt, formatDay, formatStamp } from "./visuals.jsx";
+import { BASICS, CADENCE, GROUPS, IOT_API_BASE, STATUS_CODES, VOCABULARY, buildPath, defaultValues } from "./reference.js";
+import { ACCENT, ACTIVE, BUTTON_CLASS, DownloadButton, Figure, Note, VISUALS, fmt, formatDay, formatStamp } from "./visuals.jsx";
 
 // Living documentation for api-iot.heliumtools.org. Every sample on the page is
 // a real request made from the reader's browser, drawn as what it means (a map,
@@ -20,7 +20,60 @@ import { ACTIVE, Figure, Note, VISUALS, fmt, formatDay, formatStamp } from "./vi
 
 // ─── Sending a value from one sample to another ───────────────────────────────
 
-const SamplesContext = createContext({ inbox: null, send: () => {} });
+// "Look up" on a search result, a click on a tile hex: each sample registers
+// how it takes values, and `send(id, values)` calls the one named. A registry
+// and not state, because sending is an event: only the sample that receives it
+// has anything to render.
+const SamplesContext = createContext(null);
+
+function useSamplesRegistry() {
+  const handlers = useRef(new Map());
+  return useMemo(
+    () => ({
+      register(id, handler) {
+        handlers.current.set(id, handler);
+        return () => {
+          if (handlers.current.get(id) === handler) handlers.current.delete(id);
+        };
+      },
+      send(id, values) {
+        handlers.current.get(id)?.(values);
+      },
+    }),
+    [],
+  );
+}
+
+// ─── Hooks ────────────────────────────────────────────────────────────────────
+
+/** Runs `callback` once, the first time the element comes near the screen. */
+function useFirstSight(callback) {
+  const [ref, inView] = useInView("200px 0px");
+  const seen = useRef(false);
+  const latest = useRef(callback);
+  latest.current = callback;
+  useEffect(() => {
+    if (!inView || seen.current) return;
+    seen.current = true;
+    latest.current();
+  }, [inView]);
+  return ref;
+}
+
+/**
+ * `begin()` returns the signal for a new request and aborts the one before it;
+ * the last is aborted on unmount. A request checks its own signal before it
+ * touches state, so only the newest answer lands.
+ */
+function useLatestRequest() {
+  const controller = useRef(null);
+  useEffect(() => () => controller.current?.abort(), []);
+  return useCallback(() => {
+    controller.current?.abort();
+    controller.current = new AbortController();
+    return controller.current.signal;
+  }, []);
+}
 
 // ─── Shared pieces ────────────────────────────────────────────────────────────
 
@@ -50,28 +103,48 @@ function CodeBlock({ code, preClass = "overflow-x-auto" }) {
   );
 }
 
-const BUTTON_CLASS =
-  "inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-raised px-3 py-1.5 text-xs font-medium text-content transition hover:bg-surface-inset disabled:cursor-not-allowed disabled:opacity-60";
+const HEADING = "font-display text-[26px] font-semibold tracking-[-0.025em] text-content";
+const LEDE = "max-w-2xl text-[15px] leading-relaxed text-content-secondary";
 
-const TH_CLASS = "px-5 py-2.5 font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-content-tertiary";
+/** A section's h2 and, as children, the paragraph under it. `id` is its anchor. */
+function SectionHeading({ id, title, children }) {
+  return (
+    <div id={id} className="scroll-mt-6">
+      <h2 className={HEADING}>{title}</h2>
+      {children && <p className={`mt-2 ${LEDE}`}>{children}</p>}
+    </div>
+  );
+}
 
+/** A table of rows as wide as `head`: the first cell is a name, the last a sentence. */
 function FieldTable({ rows, head = ["Field", "Type", "Meaning"] }) {
+  const last = head.length - 1;
+  const cellClass = (i) =>
+    i === 0
+      ? "whitespace-nowrap px-5 py-2.5 align-top font-mono text-[12px] text-content"
+      : i === last
+        ? "px-5 py-2.5 text-[13px] leading-relaxed text-content-secondary"
+        : "whitespace-nowrap px-5 py-2.5 align-top text-xs text-content-tertiary";
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[560px] text-left text-sm">
+      <table className={`w-full text-left text-sm ${head.length > 2 ? "min-w-[560px]" : ""}`}>
         <thead>
           <tr className="border-b border-border">
             {head.map((h) => (
-              <th key={h} className={TH_CLASS}>{h}</th>
+              <th key={h} className="px-5 py-2.5 font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-content-tertiary">
+                {h}
+              </th>
             ))}
           </tr>
         </thead>
         <tbody className="divide-y divide-border-muted">
-          {rows.map(([field, type, meaning]) => (
-            <tr key={field}>
-              <td className="whitespace-nowrap px-5 py-2.5 align-top font-mono text-[12px] text-content">{field}</td>
-              <td className="whitespace-nowrap px-5 py-2.5 align-top text-xs text-content-tertiary">{type}</td>
-              <td className="px-5 py-2.5 text-[13px] leading-relaxed text-content-secondary">{meaning}</td>
+          {rows.map((cells) => (
+            <tr key={cells[0]}>
+              {cells.map((cell, i) => (
+                <td key={head[i]} className={cellClass(i)}>
+                  {cell}
+                </td>
+              ))}
             </tr>
           ))}
         </tbody>
@@ -80,29 +153,26 @@ function FieldTable({ rows, head = ["Field", "Type", "Meaning"] }) {
   );
 }
 
-/** Runs `callback` once, the first time the element comes near the screen. */
-function useFirstSight(callback) {
-  const ref = useRef(null);
-  const saved = useRef(callback);
-  saved.current = callback;
-  useEffect(() => {
-    const node = ref.current;
-    if (!node || typeof IntersectionObserver === "undefined") {
-      saved.current();
-      return undefined;
-    }
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (!entry.isIntersecting) return;
-        observer.disconnect();
-        saved.current();
-      },
-      { rootMargin: "200px 0px" },
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-  return ref;
+/**
+ * Renders `fallback` in place of children that throw while rendering, until
+ * `watch` changes. A renderer draws whatever the live API sent; if a response
+ * ever has a shape it does not expect, that sample falls back and the rest of
+ * the page stays up.
+ */
+class RenderGuard extends Component {
+  state = { failed: false, watch: this.props.watch };
+
+  static getDerivedStateFromProps(props, state) {
+    return props.watch === state.watch ? null : { failed: false, watch: props.watch };
+  }
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
 }
 
 function statusTone(status) {
@@ -129,58 +199,50 @@ function ResponseMeta({ result }) {
 }
 
 function Playground({ endpoint }) {
-  const { inbox, send } = useContext(SamplesContext);
+  const { register, send } = useContext(SamplesContext);
   const [values, setValues] = useState(() => defaultValues(endpoint));
+  // { phase: "idle" | "loading" | "done" | "error", result?, ran?, message? }.
+  // `ran` is the values `result` answers; the inputs may have moved on since.
   const [state, setState] = useState({ phase: "idle" });
-  const [ran, setRan] = useState(values);
-  const abortRef = useRef(null);
+  const begin = useLatestRequest();
+  const started = useRef(false);
   const Visual = VISUALS[endpoint.visual];
 
-  const run = useCallback(
-    async (next) => {
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
-      setState((prev) => ({ ...prev, phase: "loading" }));
-      try {
-        const result = await callApi(buildPath(endpoint, next), { signal: controller.signal });
-        if (controller.signal.aborted) return;
-        setRan(next);
-        setState({ phase: "done", result });
-      } catch (err) {
-        if (controller.signal.aborted) return;
-        setState({ phase: "error", message: err?.message || "The request failed." });
-      }
-    },
-    [endpoint],
+  const run = async (next) => {
+    started.current = true;
+    const signal = begin();
+    setState((prev) => ({ ...prev, phase: "loading" }));
+    try {
+      const result = await callApi(buildPath(endpoint, next), { signal });
+      if (!signal.aborted) setState({ phase: "done", result, ran: next });
+    } catch (err) {
+      if (!signal.aborted) setState({ phase: "error", message: err?.message || "The request failed." });
+    }
+  };
+  const rerun = (patch) => {
+    const next = { ...values, ...patch };
+    setValues(next);
+    run(next);
+  };
+
+  // A sample runs when it first comes near the screen, unless a value sent
+  // from another sample already ran it (the scroll to it would run it twice).
+  const holderRef = useFirstSight(() => {
+    if (!started.current) run(values);
+  });
+
+  // No dependency list: registered again after every render, so the handler
+  // always closes over the values on screen.
+  useEffect(() =>
+    register(endpoint.id, (incoming) => {
+      rerun(incoming);
+      holderRef.current?.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
+    }),
   );
-
-  useEffect(() => () => abortRef.current?.abort(), []);
-
-  const holderRef = useFirstSight(() => run(values));
-
-  const rerun = useCallback(
-    (patch) => {
-      setValues((prev) => {
-        const next = { ...prev, ...patch };
-        run(next);
-        return next;
-      });
-    },
-    [run],
-  );
-
-  // Another sample sent values here ("Look up" on a search result, say).
-  useEffect(() => {
-    if (!inbox || inbox.id !== endpoint.id) return;
-    rerun(inbox.values);
-    holderRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    // Only a new message should fire this, not a new `rerun` identity.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inbox]);
 
   const path = buildPath(endpoint, values);
-  const result = state.result;
+  const { result, ran } = state;
+  const failed = Boolean(result) && result.status >= 400;
   const body = useMemo(() => (result?.data == null ? null : trimForDisplay(result.data)), [result]);
 
   return (
@@ -198,7 +260,7 @@ function Playground({ endpoint }) {
               {endpoint.params.map((param) => (
                 <label key={param.name} className={`block min-w-0 ${param.wide ? "w-full" : "w-full sm:w-56"}`}>
                   <span className="mb-1 flex items-baseline gap-2 font-mono text-[11px] text-content-secondary">
-                    {param.label}
+                    {param.name}
                     <span className="font-sans text-content-tertiary">
                       {param.hint}
                       {param.optional ? " (optional)" : ""}
@@ -238,11 +300,24 @@ function Playground({ endpoint }) {
           {state.phase === "idle" && <Note>Waiting to run.</Note>}
           {state.phase === "loading" && !result && <Note>Calling the API from your browser.</Note>}
           {state.phase === "error" && <StatusBanner tone="warning" message={state.message} />}
-          {result && Visual && (
-            <Visual data={result.data} status={result.status} values={ran} endpoint={endpoint} send={send} rerun={rerun} />
+          {/* An error status is explained here, once, from the reference: a
+              renderer only ever sees the body of a successful response. */}
+          {failed && (
+            <StatusBanner
+              tone="warning"
+              message={`${result.status}: ${endpoint.answers?.[result.status] ?? "The API answered with an error. Its body is below."}`}
+            />
           )}
-          {result && body && (
-            <details className="group" open={!Visual}>
+          {result && !failed && Visual && (
+            <RenderGuard
+              watch={result}
+              fallback={<Note>This response could not be drawn. Open the JSON below to see what the API sent.</Note>}
+            >
+              <Visual data={result.data} values={ran} endpoint={endpoint} send={send} rerun={rerun} />
+            </RenderGuard>
+          )}
+          {body && (
+            <details open={failed || !Visual}>
               <summary className="cursor-pointer select-none text-xs font-medium text-accent-text hover:opacity-80">
                 The JSON behind it
               </summary>
@@ -252,7 +327,7 @@ function Playground({ endpoint }) {
               </div>
             </details>
           )}
-          {result && !body && result.status !== 200 && <Note>The response had no JSON body.</Note>}
+          {result && !body && !failed && result.status !== 200 && <Note>The response had no JSON body.</Note>}
         </div>
       </Card>
     </div>
@@ -271,7 +346,7 @@ function EndpointSection({ endpoint }) {
           <span className="break-all font-mono text-sm font-medium text-content">{endpoint.tilePath || endpoint.path}</span>
         </div>
         <h3 className="mt-2 font-display text-xl font-semibold tracking-[-0.02em] text-content">{endpoint.title}</h3>
-        <p className="mt-1 max-w-2xl text-[15px] leading-relaxed text-content-secondary">{endpoint.use}</p>
+        <p className={`mt-1 ${LEDE}`}>{endpoint.use}</p>
       </div>
 
       <Playground endpoint={endpoint} />
@@ -296,20 +371,29 @@ function EndpointSection({ endpoint }) {
 
 // ─── Worked example: active Hotspots in an area ───────────────────────────────
 
-const AREA_SNIPPET = `import { polygonToCellsExperimental, POLYGON_TO_CELLS_FLAGS } from "h3-js";
+/** The worked example's anchor and title, and the group it is shown under. */
+const AREA_SECTION = { id: "area", title: "Active Hotspots in an area" };
+const AREA_AFTER_GROUP = "hotspots";
+
+const AREA_SNIPPET = `import { cellToParent, polygonToCellsExperimental, POLYGON_TO_CELLS_FLAGS } from "h3-js";
 
 const API = "${IOT_API_BASE}";
 const [west, south, east, north] = [-0.51, 51.28, 0.34, 51.70]; // London
 
-// 1. Cover the box with coarse H3 cells (resolution 5 is about 250 km² each).
+// 1. Which resolution 5 cells (about 250 km² each) to ask for. The API files a
+//    Hotspot under the resolution 5 ancestor of its own cell, which is not
+//    always the cell whose outline it sits in. So cover the box finely and take
+//    each fine cell's ancestor.
 const ring = [[south, west], [south, east], [north, east], [north, west]];
-const cells = polygonToCellsExperimental(ring, 5, POLYGON_TO_CELLS_FLAGS.containmentOverlapping);
+const fine = polygonToCellsExperimental(ring, 8, POLYGON_TO_CELLS_FLAGS.containmentOverlapping);
+const cells = [...new Set(fine.map((cell) => cellToParent(cell, 5)))];
 
-// 2. Ask for the Hotspots in each cell.
+// 2. Ask for the Hotspots in each cell, one request at a time.
 const active = new Map();
 for (const cell of cells) {
-  const hotspots = await fetch(\`\${API}/v1/gateways/hex/\${cell}\`).then((r) => r.json());
-  for (const h of hotspots) {
+  const res = await fetch(\`\${API}/v1/gateways/hex/\${cell}\`);
+  if (!res.ok) throw new Error(\`HTTP \${res.status} for \${cell}\`); // a 500 is transient: try it again
+  for (const h of await res.json()) {
     // 3. Keep the active ones (status 0) that fall inside the box.
     if (h.status !== 0 || !h.location) continue;
     const { lat, lng } = h.location;
@@ -324,34 +408,28 @@ console.log([...active.values()]);
 
 function AreaExample() {
   const [preset, setPreset] = useState(AREA_PRESETS[0]);
+  // { phase: "idle" | "loading" | "done" | "error" }, with the scan's progress
+  // (done, total, found) while loading and its result (hotspots, requests, ms) when done.
   const [state, setState] = useState({ phase: "idle" });
-  const abortRef = useRef(null);
+  const begin = useLatestRequest();
 
-  const run = useCallback(async (area) => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
+  const run = async (area) => {
+    const signal = begin();
     setState({ phase: "loading", done: 0, total: 0, found: 0 });
     const started = performance.now();
     try {
       const result = await scanArea({
         bbox: area.bbox,
         fetchHex: fetchHexHotspots,
-        signal: controller.signal,
-        onProgress: ({ done, total, hotspots }) =>
-          !controller.signal.aborted && setState({ phase: "loading", done, total, found: hotspots }),
+        signal,
+        onProgress: ({ done, total, hotspots }) => !signal.aborted && setState({ phase: "loading", done, total, found: hotspots }),
       });
-      if (controller.signal.aborted) return;
-      setState({ phase: "done", area, ...result, ms: Math.round(performance.now() - started) });
+      if (!signal.aborted) setState({ phase: "done", ...result, ms: Math.round(performance.now() - started) });
     } catch (err) {
-      if (controller.signal.aborted) return;
-      setState({ phase: "error", message: err?.message || "The scan failed." });
+      if (!signal.aborted) setState({ phase: "error", message: err?.message || "The scan failed." });
     }
-  }, []);
-
-  useEffect(() => () => abortRef.current?.abort(), []);
+  };
   const holderRef = useFirstSight(() => run(preset));
-
   const choose = (area) => {
     setPreset(area);
     run(area);
@@ -377,14 +455,13 @@ function AreaExample() {
     }),
     [state.hotspots],
   );
-  const slug = preset.id;
 
   return (
-    <section id="area" ref={holderRef} className="scroll-mt-6 space-y-4">
+    <section id={AREA_SECTION.id} ref={holderRef} className="scroll-mt-6 space-y-4">
       <div>
         <p className="mb-1.5 font-mono text-[11px] uppercase tracking-[0.14em] text-content-tertiary">Worked example</p>
-        <h3 className="font-display text-xl font-semibold tracking-[-0.02em] text-content">Active Hotspots in an area</h3>
-        <p className="mt-1 max-w-2xl text-[15px] leading-relaxed text-content-secondary">
+        <h3 className="font-display text-xl font-semibold tracking-[-0.02em] text-content">{AREA_SECTION.title}</h3>
+        <p className={`mt-1 ${LEDE}`}>
           The most common question: where are the active Hotspots in a city or a region? There is no bounding-box
           endpoint. Cover the area with H3 cells, ask for the Hotspots in each one, and keep the active ones. This runs
           that loop in your browser and hands you the result.
@@ -416,44 +493,36 @@ function AreaExample() {
         <div className="space-y-4 px-5 py-5">
           {state.phase === "error" && <StatusBanner tone="warning" message={state.message} />}
           <div className="flex flex-wrap items-end justify-between gap-4">
-            <div className="flex flex-wrap gap-x-10 gap-y-3">
-              <Figure
-                label={`Active Hotspots in ${preset.label}`}
-                value={state.phase === "done" ? fmt(state.hotspots.length) : state.phase === "loading" ? fmt(state.found) : "n/a"}
-                sub={
-                  state.phase === "loading"
-                    ? `asked ${state.done} of ${state.total || "…"} cells`
-                    : state.phase === "done"
-                      ? `${state.requests} requests, ${(state.ms / 1000).toFixed(1)} s`
-                      : ""
-                }
-              />
-            </div>
+            <Figure
+              label={`Active Hotspots in ${preset.label}`}
+              value={state.phase === "done" ? fmt(state.hotspots.length) : state.phase === "loading" ? fmt(state.found) : "n/a"}
+              sub={
+                state.phase === "loading"
+                  ? `asked ${state.done} of ${state.total || "…"} cells`
+                  : state.phase === "done"
+                    ? `${state.requests} requests, ${(state.ms / 1000).toFixed(1)} s`
+                    : ""
+              }
+            />
             {state.phase === "done" && state.hotspots.length > 0 && (
               <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  className={BUTTON_CLASS}
-                  onClick={() => downloadTextFile(`active-hotspots-${slug}.csv`, toCsv(state.hotspots), "text/csv")}
-                >
-                  <ArrowDownTrayIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                <DownloadButton filename={`active-hotspots-${preset.id}.csv`} text={() => toCsv(state.hotspots)} mime="text/csv">
                   CSV
-                </button>
-                <button
-                  type="button"
-                  className={BUTTON_CLASS}
-                  onClick={() => downloadTextFile(`active-hotspots-${slug}.geojson`, JSON.stringify(points), "application/geo+json")}
+                </DownloadButton>
+                <DownloadButton
+                  filename={`active-hotspots-${preset.id}.geojson`}
+                  text={() => JSON.stringify(points)}
+                  mime="application/geo+json"
                 >
-                  <ArrowDownTrayIcon className="h-3.5 w-3.5" aria-hidden="true" />
                   GeoJSON
-                </button>
+                </DownloadButton>
               </div>
             )}
           </div>
 
-          <SampleMap key={preset.id} bounds={[[w, s], [e, n]]} height="h-96">
+          <SampleMap bounds={[[w, s], [e, n]]} height="h-96">
             <Source id="box" type="geojson" data={box}>
-              <Layer id="box" type="line" paint={{ "line-color": "#0e7490", "line-width": 1.5, "line-dasharray": [3, 2] }} />
+              <Layer id="box" type="line" paint={{ "line-color": ACCENT, "line-width": 1.5, "line-dasharray": [3, 2] }} />
             </Source>
             <Source id="area-hotspots" type="geojson" data={points}>
               <Layer
@@ -467,7 +536,7 @@ function AreaExample() {
           <Note>
             Active means connected to the Helium Packet Router during the most recent reported day. Each row carries the
             Hotspot&apos;s exact asserted latitude and longitude. For a whole country, use coarser cells (resolution 4,
-            about 1,800 km² each) and the same loop.
+            about 1,800 km² each), the same loop, and no more than a couple of requests at a time.
           </Note>
           <CodeBlock code={AREA_SNIPPET} preClass="max-h-96 overflow-auto" />
         </div>
@@ -483,10 +552,7 @@ const NAV = [
   ...GROUPS.map((group) => ({
     id: group.id,
     title: group.title,
-    items: [
-      ...group.endpoints.map((e) => ({ id: e.id, title: e.title })),
-      ...(group.id === "hotspots" ? [{ id: "area", title: "Active Hotspots in an area" }] : []),
-    ],
+    items: [...group.endpoints.map((e) => ({ id: e.id, title: e.title })), ...(group.id === AREA_AFTER_GROUP ? [AREA_SECTION] : [])],
   })),
   { id: "errors", title: "Errors", items: [{ id: "errors", title: "Status codes and CORS" }] },
 ];
@@ -511,15 +577,6 @@ function SideNav() {
         </div>
       ))}
     </nav>
-  );
-}
-
-function GroupHeading({ group }) {
-  return (
-    <div id={group.id} className="scroll-mt-6">
-      <h2 className="font-display text-[26px] font-semibold tracking-[-0.025em] text-content">{group.title}</h2>
-      <p className="mt-2 max-w-2xl text-[15px] leading-relaxed text-content-secondary">{group.blurb}</p>
-    </div>
   );
 }
 
@@ -558,9 +615,19 @@ function LiveStrip() {
 
 export default function IotApiDocs() {
   useWebMcpTools(() => iotApiTools, []);
-  const [inbox, setInbox] = useState(null);
-  const send = useCallback((id, values) => setInbox({ id, values, nonce: Math.random() }), []);
-  const samples = useMemo(() => ({ inbox, send }), [inbox, send]);
+  const samples = useSamplesRegistry();
+
+  // The route is a lazy chunk, so a link to a section arrives before the
+  // section exists and the browser's own jump to the anchor finds nothing.
+  useEffect(() => {
+    let id = "";
+    try {
+      id = decodeURIComponent(window.location.hash.slice(1));
+    } catch {
+      // A malformed hash names no section.
+    }
+    if (id) document.getElementById(id)?.scrollIntoView();
+  }, []);
 
   return (
     <SamplesContext.Provider value={samples}>
@@ -588,8 +655,8 @@ export default function IotApiDocs() {
             <div className="min-w-0 flex-1 space-y-16">
               <LiveStrip />
 
-              <section id="basics" className="scroll-mt-6 space-y-4">
-                <h2 className="font-display text-[26px] font-semibold tracking-[-0.025em] text-content">Basics</h2>
+              <section className="space-y-4">
+                <SectionHeading id="basics" title="Basics" />
                 <Card className="space-y-4 p-6">
                   <div className="flex flex-wrap items-center gap-3">
                     <span className="font-mono text-sm text-content">{IOT_API_BASE}</span>
@@ -611,47 +678,34 @@ export default function IotApiDocs() {
                   </dl>
                 </Card>
                 <Card className="space-y-3 p-6">
-                  <h3 className="font-display text-lg font-semibold text-content">Three words used throughout</h3>
+                  <h3 className="font-display text-lg font-semibold text-content">Words used throughout</h3>
                   <dl className="space-y-3 text-[14px] leading-relaxed text-content-secondary">
-                    <div>
-                      <dt className="inline font-medium text-content">Gateway. </dt>
-                      <dd className="inline">
-                        The API&apos;s word for a Hotspot. Each has an address (its public key) and a three-word name.
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="inline font-medium text-content">H3 cell. </dt>
-                      <dd className="inline">
-                        Places are hexagons from the{" "}
-                        <a href="https://h3geo.org" target="_blank" rel="noopener noreferrer" className="text-accent-text hover:opacity-80">
-                          H3 grid
-                        </a>
-                        , written as 15 hex characters. Higher resolution means smaller: a resolution 5 cell is about
-                        250 km², resolution 8 about 0.7 km², resolution 12 about 300 m².
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="inline font-medium text-content">OUI. </dt>
-                      <dd className="inline">
-                        The id a network operator registers on Helium to receive its devices&apos; traffic. Traffic is
-                        counted per Hotspot per OUI.
-                      </dd>
-                    </div>
+                    {VOCABULARY.map(([term, meaning, href]) => (
+                      <div key={term}>
+                        <dt className="inline font-medium text-content">{term}. </dt>
+                        <dd className="inline">
+                          {meaning}
+                          {href && (
+                            <>
+                              {" "}
+                              <a href={href} target="_blank" rel="noopener noreferrer" className="text-accent-text hover:opacity-80">
+                                {new URL(href).hostname}
+                              </a>
+                            </>
+                          )}
+                        </dd>
+                      </div>
+                    ))}
                   </dl>
                 </Card>
               </section>
 
-              <section id="freshness" className="scroll-mt-6 space-y-4">
-                <div>
-                  <h2 className="font-display text-[26px] font-semibold tracking-[-0.025em] text-content">
-                    How fresh the data is
-                  </h2>
-                  <p className="mt-2 max-w-2xl text-[15px] leading-relaxed text-content-secondary">
-                    Nothing here is live to the second. Each kind of data carries a{" "}
-                    <span className="font-mono text-content">dataThrough</span> field that says exactly what it covers,
-                    and that field, not the clock, is what to show your users.
-                  </p>
-                </div>
+              <section className="space-y-4">
+                <SectionHeading id="freshness" title="How fresh the data is">
+                  Nothing here is live to the second. Each kind of data carries a{" "}
+                  <span className="font-mono text-content">dataThrough</span> field that says exactly what it covers,
+                  and that field, not the clock, is what to show your users.
+                </SectionHeading>
                 <Card className="overflow-hidden py-1">
                   <FieldTable rows={CADENCE} head={["Data", "Updates", "What that means"]} />
                 </Card>
@@ -659,20 +713,20 @@ export default function IotApiDocs() {
 
               {GROUPS.map((group) => (
                 <div key={group.id} className="space-y-10">
-                  <GroupHeading group={group} />
+                  <SectionHeading id={group.id} title={group.title}>
+                    {group.blurb}
+                  </SectionHeading>
                   {group.endpoints.map((endpoint) => (
                     <EndpointSection key={endpoint.id} endpoint={endpoint} />
                   ))}
-                  {group.id === "hotspots" && <AreaExample />}
+                  {group.id === AREA_AFTER_GROUP && <AreaExample />}
                 </div>
               ))}
 
-              <section id="errors" className="scroll-mt-6 space-y-4">
-                <h2 className="font-display text-[26px] font-semibold tracking-[-0.025em] text-content">
-                  Status codes and CORS
-                </h2>
+              <section className="space-y-4">
+                <SectionHeading id="errors" title="Status codes and CORS" />
                 <Card className="overflow-hidden py-1">
-                  <FieldTable rows={STATUS_CODES.map(([code, text]) => [code, "", text])} head={["Status", "", "When"]} />
+                  <FieldTable rows={STATUS_CODES} head={["Status", "When"]} />
                 </Card>
                 <Card className="space-y-3 p-6 text-[14px] leading-relaxed text-content-secondary">
                   <p>
@@ -685,9 +739,10 @@ export default function IotApiDocs() {
                     directly, which is what this page does.
                   </p>
                   <p>
-                    The API publishes no rate limit, but there is a budget to respect: the single-Hotspot lookup
-                    is the only endpoint meant to be called once per row. Call everything else once per page or per
-                    thing a person opens.
+                    The API publishes no rate limit, but there is a budget to respect: the single-Hotspot lookup is the
+                    only endpoint meant to be called once per row. Call everything else once per page or per thing a
+                    person opens, and when you do fan out (the worked example above), keep it to a few requests at a
+                    time and retry a 500.
                   </p>
                 </Card>
               </section>

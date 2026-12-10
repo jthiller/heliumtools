@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cellToLatLng, cellToParent, latLngToCell } from "h3-js";
-import { AREA_PRESETS, HEX_ROW_CAP, coverCells, flattenHotspots, isBbox, isTruncated, scanArea, toCsv } from "./area.js";
+import { cellToLatLng, cellToParent, getResolution, latLngToCell } from "h3-js";
+import { AREA_PRESETS, HEX_ROW_CAP, coverCells, flattenHotspots, isBbox, isTruncated, scanArea, scanPlan, toCsv } from "./area.js";
 
 const LONDON = AREA_PRESETS.find((p) => p.id === "london").bbox;
 
@@ -17,12 +17,32 @@ test("isBbox accepts ordered boxes only", () => {
   assert.equal(isBbox([-200, 51.28, 0.34, 51.7]), false);
 });
 
-test("coverCells includes the cells along the box's edges", () => {
-  const cells = new Set(coverCells(LONDON, 5));
-  // Each corner's own cell touches the box, though its centre may be outside.
-  for (const [lng, lat] of [[LONDON[0], LONDON[1]], [LONDON[2], LONDON[3]], [LONDON[0], LONDON[3]], [LONDON[2], LONDON[1]]]) {
-    assert.ok(cells.has(latLngToCell(lat, lng, 5)), `corner ${lng},${lat}`);
+test("coverCells asks for the cell the API files every point in the box under", () => {
+  // The endpoint's rule is ancestry, not outlines: a point belongs to the res-5
+  // ancestor of its own res-12 cell. A grid of points across each preset, edges
+  // included, must all have their ancestor in the cover. (Covering with res-5
+  // outlines alone misses 32 of these points in the New York box.)
+  const N = 120;
+  for (const { id, bbox } of AREA_PRESETS) {
+    const [w, s, e, n] = bbox;
+    const cover = new Set(coverCells(bbox, 5));
+    let missed = 0;
+    for (let i = 0; i <= N; i++) {
+      for (let j = 0; j <= N; j++) {
+        const lat = s + ((n - s) * i) / N;
+        const lng = w + ((e - w) * j) / N;
+        if (!cover.has(cellToParent(latLngToCell(lat, lng, 12), 5))) missed += 1;
+      }
+    }
+    assert.equal(missed, 0, id);
+    assert.ok([...cover].every((cell) => getResolution(cell) === 5), id);
   }
+});
+
+test("scanPlan starts coarser and gentler for a box wider than a city", () => {
+  assert.deepEqual(scanPlan(LONDON), { res: 5, concurrency: 4 });
+  assert.deepEqual(scanPlan([-1.5, 50, 1.5, 53]), { res: 4, concurrency: 2 });
+  assert.ok(coverCells([0, 0, 3, 3], 4).length < 150);
 });
 
 test("scanArea keeps active, located Hotspots inside the box, once each", async () => {
@@ -31,8 +51,10 @@ test("scanArea keeps active, located Hotspots inside the box, once each", async 
   const outside = hotspot("out", 52.4, -0.12);
   const unlocated = { address: "nowhere", name: "Nowhere", status: 0 };
   const calls = [];
+  const progress = [];
   const result = await scanArea({
     bbox: LONDON,
+    onProgress: (p) => progress.push(p),
     fetchHex: async (cell) => {
       calls.push(cell);
       // Every cell answers with the same rows: the scan must not double count.
@@ -43,26 +65,49 @@ test("scanArea keeps active, located Hotspots inside the box, once each", async 
   assert.deepEqual(Object.keys(result.hotspots[0]), ["address", "name", "lat", "lng", "hex"]);
   assert.equal(result.requests, calls.length);
   assert.equal(new Set(calls).size, calls.length);
+  assert.deepEqual(progress.at(-1), { done: calls.length, total: calls.length, hotspots: 1 });
 });
 
-test("scanArea splits a cell whose answer was truncated", async () => {
+test("scanArea never has more requests in flight than its plan allows", async () => {
+  let inFlight = 0;
+  let peak = 0;
+  await scanArea({
+    bbox: LONDON,
+    concurrency: 3,
+    fetchHex: async () => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      inFlight -= 1;
+      return [];
+    },
+  });
+  assert.equal(peak, 3);
+});
+
+test("scanArea splits a cell whose answer was truncated, and still asks every child", async () => {
   const [lng, lat] = [-0.12, 51.5];
-  const busy = latLngToCell(lat, lng, 5);
+  const busy = cellToParent(latLngToCell(lat, lng, 12), 5);
   const full = Array.from({ length: HEX_ROW_CAP }, (_, i) => hotspot(`a${i}`, lat, lng));
   const asked = [];
   const result = await scanArea({
     bbox: LONDON,
-    concurrency: 1,
+    // The truncated answer arrives after the rest of its round, when the queue
+    // is already empty: the children must be asked all the same.
     fetchHex: async (cell) => {
       asked.push(cell);
-      if (cell === busy) return full;
+      if (cell === busy) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return full;
+      }
       // One extra Hotspot only the children can report.
       const [clat, clng] = cellToLatLng(cell);
-      return cellToParent(cell, 5) === busy && cell !== busy ? [hotspot(`child-${cell}`, clat, clng)] : [];
+      return getResolution(cell) === 6 ? [hotspot(`child-${cell}`, clat, clng)] : [];
     },
   });
-  const children = asked.filter((cell) => cell !== busy && cellToParent(cell, 5) === busy);
+  const children = asked.filter((cell) => getResolution(cell) === 6);
   assert.equal(children.length, 7);
+  assert.ok(children.every((cell) => cellToParent(cell, 5) === busy));
   assert.ok(result.hotspots.some((h) => h.address.startsWith("child-")));
   assert.equal(result.requests, asked.length);
 });
@@ -80,13 +125,18 @@ test("scanArea stops when aborted", async () => {
   await assert.rejects(scanArea({ bbox: LONDON, fetchHex: async () => [], signal: controller.signal }));
 });
 
-test("toCsv quotes what needs quoting", () => {
+test("toCsv writes the rows' own columns and quotes what needs quoting", () => {
   const csv = toCsv([{ address: "a1", name: 'Odd, "Name"', lat: 51.5, lng: -0.12, hex: "8c195da494733ff" }]);
   assert.equal(csv, 'address,name,lat,lng,hex\na1,"Odd, ""Name""",51.5,-0.12,8c195da494733ff\n');
+  assert.equal(toCsv([]), "");
 });
 
-test("flattenHotspots tolerates a missing location", () => {
-  assert.deepEqual(flattenHotspots([{ address: "a", name: "N", statusString: "inactive" }]), [
-    { address: "a", name: "N", status: "inactive", lat: null, lng: null, hex: null },
-  ]);
+test("a hex's CSV says which Hotspots are active", () => {
+  const rows = flattenHotspots([hotspot("on", 51.5, -0.12), hotspot("off", 51.51, -0.13, 1), { address: "a", name: "N", statusString: "inactive" }]);
+  assert.deepEqual(rows[2], { address: "a", name: "N", status: "inactive", lat: null, lng: null, hex: null });
+  const lines = toCsv(rows).trim().split("\n");
+  assert.equal(lines[0], "address,name,status,lat,lng,hex");
+  assert.match(lines[1], /^on,Name on,active,/);
+  assert.match(lines[2], /^off,Name off,inactive,/);
+  assert.equal(lines[3], "a,N,inactive,,,");
 });

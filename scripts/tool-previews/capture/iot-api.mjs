@@ -8,9 +8,8 @@
 //
 // Read-only: the page takes no wallet and makes only GETs to
 // api-iot.heliumtools.org, the API it documents (plus Helium's well-known
-// operator names). The one click is the page's own "London" preset, which is
-// already selected; nothing else is clicked or hovered. Every shot is an
-// aggregate view: a count, a request line, a map of many dots. No shot frames a
+// operator names). Nothing is clicked or hovered. Every shot is an aggregate
+// view: a count, a request line, a map of many dots. No shot frames a
 // Hotspot's name or address (the rows that list them sit below the crops), so
 // no single Hotspot is named on the card. The figures are live (the source
 // updates once a day), so numbers change from one capture to the next; the

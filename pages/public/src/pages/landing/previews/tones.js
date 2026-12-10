@@ -123,25 +123,22 @@ const HOTSPOT = [
   },
 ];
 
-// The blue-to-magenta range (cyan 228 up to orchid 342) holds two sections. It
-// was re-spaced in December 2026 when Developers became a section: the four
-// cards run one after another on the page and all touch one another at some
-// width (side by side, stacked at 3 columns, stacked at 2), so they need four
-// hues 30° apart, and 240 / 270 / 300 / 330 is the set that leaves the most
-// room at both ends (12° from Mint Data Credits' cyan, 12° from Brand's
-// orchid, neither of which they touch). Each was regenerated at its new hue
-// from the L and C of the tone it replaces, per token.
+// The blue-to-magenta range (cyan 228 up to orchid 342) holds two sections,
+// HNT Holders and Developers. Their four cards run one after another on the
+// page and all touch one another at some width (side by side, stacked at 3
+// columns, stacked at 2), so they need four hues 30° apart, and 240 / 270 /
+// 300 / 330 is the set that leaves the most room at both ends: 12° from Mint
+// Data Credits' cyan and 12° from Brand's orchid, neither of which they touch.
 const HOLDERS = [
   {
-    // magenta (veHNT Positions): the one card whose color visibly moved (it was
-    // indigo 276). L and C per token are the midpoint of the old violet (306)
-    // and Brand's orchid (342), as sea green was made from jade and teal.
+    // magenta (veHNT Positions). L and C per token are the midpoint of the
+    // violet below and Brand's orchid, as sea green was made from jade and teal.
     hue: 330,
     light: { g1: "#F5DCF2", g2: "#ECC6E7", glow: "#FDF4FC", ink: "#391836", shade: "130 76 126" },
     dark: { g1: "#7B3277", g2: "#90408B", glow: "#B559AEB3", ink: "#FEF8FD", shade: "27 6 25" },
   },
   {
-    // violet (L1 Migration): 6° down from its old 306.
+    // violet (L1 Migration)
     hue: 300,
     light: { g1: "#E8DFFC", g2: "#D9CAF7", glow: "#F8F5FF", ink: "#2C1D43", shade: "108 85 147" },
     dark: { g1: "#603B93", g2: "#724AAA", glow: "#9164D3B3", ink: "#FBF9FF", shade: "19 9 34" },
@@ -150,13 +147,13 @@ const HOLDERS = [
 
 const DEVELOPERS = [
   {
-    // azure (HNT Price API): 4° down from the 244 it had as an HNT Holders card.
+    // azure (HNT Price API)
     hue: 240,
     light: { g1: "#D1E9FA", g2: "#B2D8F4", glow: "#F0F8FF", ink: "#002A41", shade: "30 105 150" },
     dark: { g1: "#005B88", g2: "#006DA1", glow: "#008CCEB3", ink: "#F6FBFF", shade: "0 17 31" },
   },
   {
-    // indigo (Helium IoT API): the old veHNT indigo's L and C at 270.
+    // indigo (Helium IoT API)
     hue: 270,
     light: { g1: "#D8E2FE", g2: "#C0CFF9", glow: "#F3F6FE", ink: "#192348", shade: "77 95 157" },
     dark: { g1: "#35499F", g2: "#435AB8", glow: "#5B77E2B3", ink: "#F8FAFF", shade: "7 13 37" },
