@@ -9,8 +9,12 @@ import { throwIfAborted } from "../lib/abort.js";
 /** /v1/gateways/hex returns at most this many rows, active Hotspots first. */
 export const HEX_ROW_CAP = 1000;
 
-/** Cells are never split finer than this: a res-8 cell is about 0.7 km². */
-const MAX_SPLIT_RES = 8;
+/**
+ * A full cell is split no finer than this. It is the finest the endpoint tells
+ * cells apart (a finer cell is read as its res-12 parent), so a res-12 cell
+ * that still answers full cannot be read in full by any request.
+ */
+const MAX_SPLIT_RES = 12;
 
 /** The box is covered at this resolution, then rolled up (see coverCells). */
 const COVER_RES = 8;
@@ -90,13 +94,20 @@ export function scanPlan(bbox) {
  * keeps the active, located Hotspots that fall inside the box, once each.
  * `res` and `concurrency` default to scanPlan(bbox).
  *
+ * `incomplete` lists the cells that still answered full at the finest
+ * resolution the endpoint has: their first 1,000 Hotspots are in the result
+ * and the rest cannot be asked for. It is empty for every real area today
+ * (it takes 1,000 active Hotspots asserted in one 300 m² cell), but a scan
+ * that hit it must say so, not pass a lower bound off as the whole answer.
+ *
  * `onProgress({ done, total, hotspots })` runs after every round.
- * @returns {Promise<{hotspots: object[], requests: number}>}
+ * @returns {Promise<{hotspots: object[], requests: number, incomplete: string[]}>}
  */
 export async function scanArea({ bbox, fetchHex, onProgress, signal, ...plan }) {
   const { res, concurrency } = { ...scanPlan(bbox), ...plan };
   const queue = coverCells(bbox, res);
   const seen = new Map();
+  const incomplete = [];
   let done = 0;
   let total = queue.length;
 
@@ -109,10 +120,14 @@ export async function scanArea({ bbox, fetchHex, onProgress, signal, ...plan }) 
     const answers = await Promise.all(round.map((cell) => fetchHex(cell, { signal })));
     answers.forEach((rows, i) => {
       const cell = round[i];
-      if (isTruncated(rows) && getResolution(cell) < MAX_SPLIT_RES) {
-        const children = cellToChildren(cell, getResolution(cell) + 1);
-        queue.push(...children);
-        total += children.length;
+      if (isTruncated(rows)) {
+        if (getResolution(cell) < MAX_SPLIT_RES) {
+          const children = cellToChildren(cell, getResolution(cell) + 1);
+          queue.push(...children);
+          total += children.length;
+        } else {
+          incomplete.push(cell);
+        }
       }
       for (const row of rows) {
         const loc = row?.location;
@@ -125,7 +140,7 @@ export async function scanArea({ bbox, fetchHex, onProgress, signal, ...plan }) 
     onProgress?.({ done, total, hotspots: seen.size });
   }
 
-  return { hotspots: [...seen.values()], requests: done };
+  return { hotspots: [...seen.values()], requests: done, incomplete };
 }
 
 function csvCell(value) {

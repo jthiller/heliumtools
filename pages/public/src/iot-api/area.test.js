@@ -110,6 +110,29 @@ test("scanArea splits a cell whose answer was truncated, and still asks every ch
   assert.ok(children.every((cell) => cellToParent(cell, 5) === busy));
   assert.ok(result.hotspots.some((h) => h.address.startsWith("child-")));
   assert.equal(result.requests, asked.length);
+  assert.deepEqual(result.incomplete, [], "the children answered in full");
+});
+
+test("scanArea splits to the finest cell the API has, and names one that is still full", async () => {
+  const [lng, lat] = [-0.12, 51.5];
+  const hot = latLngToCell(lat, lng, 12);
+  const full = Array.from({ length: HEX_ROW_CAP }, (_, i) => hotspot(`a${i}`, lat, lng));
+  const asked = [];
+  const result = await scanArea({
+    bbox: LONDON,
+    // Every cell on the way down to one res-12 cell answers full.
+    fetchHex: async (cell) => {
+      asked.push(cell);
+      return cellToParent(hot, getResolution(cell)) === cell ? full : [];
+    },
+  });
+  // Seven levels of seven children under the one res-5 cell, and no deeper:
+  // a res-13 cell would be read as its res-12 parent and split forever.
+  assert.equal(asked.filter((cell) => getResolution(cell) > 5).length, 7 * 7);
+  assert.equal(Math.max(...asked.map(getResolution)), 12);
+  assert.deepEqual(result.incomplete, [hot]);
+  assert.equal(result.hotspots.length, HEX_ROW_CAP);
+  assert.equal(result.requests, asked.length);
 });
 
 test("isTruncated needs a full page that is active to the end", () => {

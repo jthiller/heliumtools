@@ -409,7 +409,8 @@ console.log([...active.values()]);
 function AreaExample() {
   const [preset, setPreset] = useState(AREA_PRESETS[0]);
   // { phase: "idle" | "loading" | "done" | "error" }, with the scan's progress
-  // (done, total, found) while loading and its result (hotspots, requests, ms) when done.
+  // (done, total, found) while loading and its result (hotspots, requests,
+  // incomplete, ms) when done.
   const [state, setState] = useState({ phase: "idle" });
   const begin = useLatestRequest();
 
@@ -519,6 +520,13 @@ function AreaExample() {
               </div>
             )}
           </div>
+
+          {state.phase === "done" && state.incomplete.length > 0 && (
+            <StatusBanner
+              tone="warning"
+              message={`This count is a lower bound. ${fmt(state.incomplete.length)} of the cells asked for hold more active Hotspots than one response carries, even at the finest cell the API has (${state.incomplete.slice(0, 3).join(", ")}${state.incomplete.length > 3 ? ", …" : ""}).`}
+            />
+          )}
 
           <SampleMap bounds={[[w, s], [e, n]]} height="h-96">
             <Source id="box" type="geojson" data={box}>

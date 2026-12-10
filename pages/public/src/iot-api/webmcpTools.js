@@ -1,5 +1,4 @@
 import { dedupeAsync } from "../lib/requestDedupe.js";
-import { capListField } from "../webmcp/helpers.js";
 import { AREA_PRESETS, isBbox, scanArea } from "./area.js";
 import { callApi, fetchHexHotspots } from "./client.js";
 import { BASICS, CADENCE, ENDPOINTS, GROUPS, IOT_API_BASE, STATUS_CODES, VOCABULARY, buildPath, defaultValues } from "./reference.js";
@@ -16,19 +15,33 @@ const AREA_PAGE = 200;
 const LIST_CAP = 50;
 
 /**
- * A response body with long lists cut to LIST_CAP, as `{ data, truncated? }`.
- * `data` keeps the API's own shape (a top-level array stays an array).
+ * A response body with every long list cut to one page, as
+ * `{ data, pagination? }`. `data` keeps the API's own shape.
+ *
+ * A list is the body itself when that is an array, or any array field of the
+ * body (GeoJSON `features`, an operator's `days`, the index's `ouis`): the API
+ * wraps most of its lists in an object, and a cap that only saw a bare array
+ * would let those through whole. A list of LIST_CAP or fewer is returned as
+ * sent. `offset` reaches the rows a page left out, so the cap bounds one
+ * result without putting any row out of reach (the API itself has no paging).
  */
-function capBody(data) {
+function pageBody(data, offset) {
+  const lists = {};
+  const page = (name, list) => {
+    if (list.length <= LIST_CAP) return list;
+    const rows = list.slice(offset, offset + LIST_CAP);
+    lists[name] = { total: list.length, returned: rows.length };
+    return rows;
+  };
+  let body = data;
   if (Array.isArray(data)) {
-    const { items, truncated } = capListField({ items: data }, "items", LIST_CAP);
-    return { data: items, truncated };
+    body = page("items", data);
+  } else if (data && typeof data === "object") {
+    body = Object.fromEntries(Object.entries(data).map(([key, value]) => [key, Array.isArray(value) ? page(key, value) : value]));
   }
-  if (Array.isArray(data?.features)) {
-    const { truncated, ...rest } = capListField(data, "features", LIST_CAP);
-    return { data: rest, truncated };
-  }
-  return { data };
+  if (Object.keys(lists).length === 0) return { data: body };
+  const more = Object.values(lists).some((list) => offset + list.returned < list.total);
+  return { data: body, pagination: { offset, limit: LIST_CAP, lists, nextOffset: more ? offset + LIST_CAP : null } };
 }
 
 const byAddress = (a, b) => (a.address < b.address ? -1 : a.address > b.address ? 1 : 0);
@@ -40,8 +53,8 @@ const byAddress = (a, b) => (a.address < b.address ? -1 : a.address > b.address 
  */
 const scanBox = dedupeAsync(
   async (bbox, { signal } = {}) => {
-    const { hotspots, requests } = await scanArea({ bbox, fetchHex: fetchHexHotspots, signal });
-    return { hotspots: hotspots.sort(byAddress), requests };
+    const { hotspots, requests, incomplete } = await scanArea({ bbox, fetchHex: fetchHexHotspots, signal });
+    return { hotspots: hotspots.sort(byAddress), requests, incomplete };
   },
   5 * 60_000,
   { signalIndex: 1, max: 8 },
@@ -93,7 +106,7 @@ export const iotApiTools = [
     name: "call-iot-api",
     title: "Call a Helium IoT API endpoint",
     description:
-      'Make one read-only GET to a documented endpoint of the public Helium IoT API and return its status and JSON. `endpoint` is an id from get-iot-api-reference; `params` holds that endpoint\'s parameters by name. Examples: { endpoint: "search", params: { name: "happy stone" } }, { endpoint: "hex", params: { h3Index: "87195da49ffffff" } }, { endpoint: "gateway", params: { address } }, { endpoint: "active-hotspots" }, { endpoint: "oui-daily", params: { oui: 691, days: 30 } }. The three tile endpoints return their TileJSON. Arrays and GeoJSON features are capped at 50 in the result, with a `truncated` note.',
+      'Make one read-only GET to a documented endpoint of the public Helium IoT API and return its status and JSON. `endpoint` is an id from get-iot-api-reference; `params` holds that endpoint\'s parameters by name. Examples: { endpoint: "search", params: { name: "happy stone" } }, { endpoint: "hex", params: { h3Index: "87195da49ffffff" } }, { endpoint: "gateway", params: { address } }, { endpoint: "active-hotspots" }, { endpoint: "oui-daily", params: { oui: 691, days: 30 } }. The three tile endpoints return their TileJSON. A list longer than 50 rows (the body itself, or a field of it such as `features`, `days` or `ouis`) comes back 50 at a time: `pagination.lists` gives each one\'s total, and passing `pagination.nextOffset` as `offset` returns the next 50.',
     inputSchema: {
       type: "object",
       properties: {
@@ -105,6 +118,12 @@ export const iotApiTools = [
         params: {
           type: "object",
           description: "The endpoint's parameters by name. Omit for an endpoint that takes none.",
+        },
+        offset: {
+          type: "integer",
+          minimum: 0,
+          default: 0,
+          description: "Start long lists at this row; use pagination.nextOffset for the next page.",
         },
       },
       required: ["endpoint"],
@@ -126,7 +145,7 @@ export const iotApiTools = [
       const missing = spec.params.filter((p) => !p.optional && String(params[p.name] ?? "").trim() === "");
       return missing.length ? `${endpoint} needs ${missing.map((p) => p.name).join(", ")}.` : null;
     },
-    async execute({ endpoint, params = {} }, { signal } = {}) {
+    async execute({ endpoint, params = {}, offset = 0 }, { signal } = {}) {
       // The path is built from the reference, which percent-encodes each
       // parameter, and validate() turned away the bare dot segments encoding
       // cannot disarm, so a parameter cannot steer the request to another path.
@@ -136,14 +155,14 @@ export const iotApiTools = [
         status: res.status,
         contentType: res.headers["content-type"] ?? null,
         cacheControl: res.headers["cache-control"] ?? null,
-        ...capBody(res.data),
+        ...pageBody(res.data, offset),
       };
     },
   },
   {
     name: "find-active-hotspots-in-area",
     title: "Find active IoT Hotspots in an area",
-    description: `List the active Helium IoT Hotspots inside a bounding box, with each one's exact asserted latitude and longitude. Give either a named area (${AREA_PRESETS.map((p) => p.id).join(", ")}) or a bbox of [west, south, east, north] degrees no more than ${MAX_BBOX_SPAN} degrees per side. Active means connected to the Helium Packet Router during the most recent reported day; the source updates once a day. Results page with offset and limit (at most ${AREA_PAGE}); follow pagination.nextOffset for the rest. The area is scanned once and its pages share that scan for five minutes; a large box is a few dozen requests and can take several seconds.`,
+    description: `List the active Helium IoT Hotspots inside a bounding box, with each one's exact asserted latitude and longitude. Give either a named area (${AREA_PRESETS.map((p) => p.id).join(", ")}) or a bbox of [west, south, east, north] degrees no more than ${MAX_BBOX_SPAN} degrees per side. Active means connected to the Helium Packet Router during the most recent reported day; the source updates once a day. Results page with offset and limit (at most ${AREA_PAGE}); follow pagination.nextOffset for the rest. The area is scanned once and its pages share that scan for five minutes; a large box is a few dozen requests and can take several seconds. If the result carries \`incomplete\`, the count is a lower bound: those cells hold more active Hotspots than the API can return.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -174,12 +193,14 @@ export const iotApiTools = [
     },
     async execute({ area, bbox, offset = 0, limit = AREA_PAGE }, { signal } = {}) {
       const box = bbox ?? AREA_PRESETS.find((p) => p.id === area).bbox;
-      const { hotspots, requests } = await scanBox(box, { signal });
+      const { hotspots, requests, incomplete } = await scanBox(box, { signal });
       const page = hotspots.slice(offset, offset + limit);
       const returned = page.length;
       return {
         bbox: box,
         requests,
+        // Only when the scan could not read a cell in full (see scanArea).
+        ...(incomplete.length ? { incomplete } : {}),
         hotspots: page,
         pagination: { offset, limit, total: hotspots.length, returned, nextOffset: offset + returned < hotspots.length ? offset + returned : null },
       };
