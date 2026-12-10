@@ -15,7 +15,8 @@ import {
  * Body: {
  *   owner:             connected wallet (Solana base58) — payer + recipient
  *   gateway:           Helium-format entity key (the generated Hotspot pubkey)
- *   unsigned_msg:      hex — the AddGatewayV1 protobuf with signature fields cleared
+ *   unsigned_msg:      hex — the AddGatewayV1 protobuf with signature fields cleared;
+ *                      its owner field must be `owner` as a Helium ed25519 key
  *   gateway_signature: hex — the gateway key's ed25519 signature over unsigned_msg
  * }
  *
@@ -79,6 +80,16 @@ export async function handleIssue(request, env) {
     }
   } catch {
     return jsonResponse({ error: "Invalid gateway" }, 400);
+  }
+
+  // The verifier co-signs only when the message's owner (field 1, the first
+  // field written) is the recipient wallet as a Helium ed25519 MainNet key:
+  // tag 0x0a, length 0x21, key-type byte 0x01, then the 32 wallet bytes.
+  // Catch a token made for another wallet (or with no owner) here, with a
+  // clear message, before the verifier rejects it.
+  const ownerPrefixHex = `0a2101${ownerPubkey.toBuffer().toString("hex")}`;
+  if (!unsigned_msg.toLowerCase().startsWith(ownerPrefixHex)) {
+    return jsonResponse({ error: "unsigned_msg owner does not match owner. Create a new token with this wallet" }, 400);
   }
 
   try {

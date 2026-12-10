@@ -75,7 +75,9 @@ the first ~10 days after Solana migration.
 
 ### Pending delegation rewards (post HIP-138/141)
 `claim_rewards_v1` reads `DaoEpochInfoV0` (not `SubDaoEpochInfoV0`) and
-pays in HNT (not DNT). For each unclaimed epoch `e`:
+pays in HNT (not DNT). The current helium-sub-daos program takes `dao_epoch_info`
+as writable in `claim_rewards_v1`; `txBuilder.js` must pass it writable, or
+the program refuses the account. For each unclaimed epoch `e`:
 
 ```
 share = position_vehnt(epoch_start_ts) * dao_epoch_info[e].delegation_rewards_issued
