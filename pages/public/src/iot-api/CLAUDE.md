@@ -57,7 +57,7 @@ What the scan has to get right, each pinned in `area.test.js` or `client.test.js
 - **Rounds, not a worker pool.** Children are queued after their parent answers; workers that had already seen an empty queue would leave them to one straggler.
 - **Size sets the plan** (`scanPlan`). A box up to 1° a side starts at res 5, four requests at a time. A larger one starts at res 4 with two at a time: a seventh as many requests, and a coarse cell is a heavier query for the API (six coarse cells at once once drew a 500 from it).
 - **A 5xx is retried** (`fetchHexHotspots`: three tries, 400 ms then 1.2 s apart). One failure would otherwise discard the whole scan. A 4xx and the caller's own cancellation are not retried.
-- **A CSV's columns are its rows' keys** (`toCsv`). A scan's rows are active by construction; a hex's rows (`flattenHotspots`) carry `status`, because a hex lists active and inactive Hotspots together.
+- **A CSV's columns are its rows' keys** (`toCsv`). A scan's rows are active by construction; a hex's rows (`flattenHotspots`) carry `status`, because a hex lists active and inactive Hotspots together. Both carry the API's `antenna` block as three flat columns (`antennaColumns`: `gain_dbi`, `elevation_m`, `antenna_read_at`), empty when the block is null. The area's GeoJSON is `toGeoJson` of the same rows (every column but `lat`/`lng` as a property), never a hand-picked list: one once dropped `antenna_read_at`.
 
 ## WebMCP
 

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { cellToLatLng, cellToParent, getResolution, latLngToCell } from "h3-js";
-import { AREA_PRESETS, HEX_ROW_CAP, coverCells, flattenHotspots, isBbox, isTruncated, scanArea, scanPlan, toCsv } from "./area.js";
+import { AREA_PRESETS, HEX_ROW_CAP, coverCells, flattenHotspots, isBbox, isTruncated, scanArea, scanPlan, toCsv, toGeoJson } from "./area.js";
 
 const LONDON = AREA_PRESETS.find((p) => p.id === "london").bbox;
 
@@ -46,7 +46,7 @@ test("scanPlan starts coarser and gentler for a box wider than a city", () => {
 });
 
 test("scanArea keeps active, located Hotspots inside the box, once each", async () => {
-  const inside = hotspot("in", 51.5, -0.12);
+  const inside = { ...hotspot("in", 51.5, -0.12), antenna: { gainDbi: 2.8, elevationM: 1, readAt: "2026-12-10T07:07:22.000Z" } };
   const inactive = hotspot("off", 51.51, -0.13, 1);
   const outside = hotspot("out", 52.4, -0.12);
   const unlocated = { address: "nowhere", name: "Nowhere", status: 0 };
@@ -62,7 +62,11 @@ test("scanArea keeps active, located Hotspots inside the box, once each", async 
     },
   });
   assert.deepEqual(result.hotspots.map((h) => h.address), ["in"]);
-  assert.deepEqual(Object.keys(result.hotspots[0]), ["address", "name", "lat", "lng", "hex"]);
+  assert.deepEqual(Object.keys(result.hotspots[0]), ["address", "name", "lat", "lng", "hex", "gain_dbi", "elevation_m", "antenna_read_at"]);
+  assert.deepEqual(
+    [result.hotspots[0].gain_dbi, result.hotspots[0].elevation_m, result.hotspots[0].antenna_read_at],
+    [2.8, 1, "2026-12-10T07:07:22.000Z"],
+  );
   assert.equal(result.requests, calls.length);
   assert.equal(new Set(calls).size, calls.length);
   assert.deepEqual(progress.at(-1), { done: calls.length, total: calls.length, hotspots: 1 });
@@ -154,12 +158,31 @@ test("toCsv writes the rows' own columns and quotes what needs quoting", () => {
   assert.equal(toCsv([]), "");
 });
 
-test("a hex's CSV says which Hotspots are active", () => {
-  const rows = flattenHotspots([hotspot("on", 51.5, -0.12), hotspot("off", 51.51, -0.13, 1), { address: "a", name: "N", statusString: "inactive" }]);
-  assert.deepEqual(rows[2], { address: "a", name: "N", status: "inactive", lat: null, lng: null, hex: null });
+test("the area's GeoJSON holds every column its CSV holds, the coordinates as geometry", async () => {
+  const read = { ...hotspot("in", 51.5, -0.12), antenna: { gainDbi: 2.8, elevationM: 0, readAt: "2026-12-10T07:07:22.000Z" } };
+  const { hotspots } = await scanArea({ bbox: LONDON, fetchHex: async () => [read] });
+  const [feature] = toGeoJson(hotspots).features;
+  assert.deepEqual(feature.geometry, { type: "Point", coordinates: [-0.12, 51.5] });
+  const csvColumns = toCsv(hotspots).split("\n")[0].split(",");
+  assert.deepEqual([...Object.keys(feature.properties), "lat", "lng"].sort(), [...csvColumns].sort());
+  // The read time says how old the antenna values are; a height of 0 is a value.
+  assert.equal(feature.properties.antenna_read_at, "2026-12-10T07:07:22.000Z");
+  assert.equal(feature.properties.elevation_m, 0);
+});
+
+test("a hex's CSV says which Hotspots are active, and what antenna each asserts", () => {
+  const rows = flattenHotspots([
+    { ...hotspot("on", 51.5, -0.12), antenna: { gainDbi: 4, elevationM: 0, readAt: "2026-12-10T07:07:22.000Z" } },
+    // Read, and the chain holds no gain; then not read yet; then an answer from before the field existed.
+    { ...hotspot("off", 51.51, -0.13, 1), antenna: { gainDbi: null, elevationM: 12, readAt: "2026-12-09T05:07:19.000Z" } },
+    { address: "a", name: "N", statusString: "inactive", antenna: null },
+    { address: "b", name: "Old", statusString: "active" },
+  ]);
+  assert.deepEqual(rows[2], { address: "a", name: "N", status: "inactive", lat: null, lng: null, hex: null, gain_dbi: null, elevation_m: null, antenna_read_at: null });
   const lines = toCsv(rows).trim().split("\n");
-  assert.equal(lines[0], "address,name,status,lat,lng,hex");
-  assert.match(lines[1], /^on,Name on,active,/);
-  assert.match(lines[2], /^off,Name off,inactive,/);
-  assert.equal(lines[3], "a,N,inactive,,,");
+  assert.equal(lines[0], "address,name,status,lat,lng,hex,gain_dbi,elevation_m,antenna_read_at");
+  assert.match(lines[1], /^on,Name on,active,.*,4,0,2026-12-10T07:07:22\.000Z$/, "a height of 0 is a value, not a blank");
+  assert.match(lines[2], /^off,Name off,inactive,.*,,12,2026-12-09T05:07:19\.000Z$/);
+  assert.equal(lines[3], "a,N,inactive,,,,,,");
+  assert.equal(lines[4], "b,Old,active,,,,,,");
 });
