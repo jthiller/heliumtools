@@ -39,6 +39,18 @@ const GATEWAY_FIELDS = [
     "object, optional",
     "hex (the asserted H3 res-12 cell, 15 lowercase hex characters), lat and lng. Left out entirely when the Hotspot has no asserted location, so do not require the key.",
   ],
+  [
+    "antenna",
+    "object or null",
+    "The antenna as the Hotspot's owner asserted it on chain. The key is always present. null when the service has not read it at the Hotspot's current location, and always null for a Hotspot with no location.",
+  ],
+  ["antenna.gainDbi", "number or null", "Asserted antenna gain in dBi, to one decimal. null when the chain holds no value."],
+  [
+    "antenna.elevationM",
+    "number or null",
+    "Asserted antenna height above the ground in whole metres, not altitude above sea level. null when the chain holds no value.",
+  ],
+  ["antenna.readAt", "string", "When the service last read the antenna from chain (ISO 8601)."],
 ];
 
 const UNPUBLISHED_TILES =
@@ -70,12 +82,14 @@ export const GROUPS = [
         answers: { 404: "No Hotspot has this address, or the address is malformed." },
         path: "/v1/gateways/{address}",
         title: "One Hotspot",
-        use: "Look up a single Hotspot by its public key: where it is, whether it is active, and how much LoRaWAN traffic it delivered.",
+        use: "Look up a single Hotspot by its public key: where it is, what antenna it asserts, whether it is active, and how much LoRaWAN traffic it delivered.",
         params: [{ name: "address", in: "path", default: SAMPLE.address, hint: "Base58 public key", wide: true }],
         notes: [
           "status 0 means the Hotspot connected during the most recent reported day. It is not an online-right-now flag: the source lands once per UTC day.",
           "dataThrough is the newest timestamp in that daily feed (ISO 8601). A Hotspot created after it has not been reported on yet, so treat it as still setting up, not inactive. It can be null when the freshness record is unavailable.",
           "utilization is null while the LoRaWAN traffic layer is unpublished, and null on a transient read failure (that response is sent no-store, so a retry gets the real block). A Hotspot that delivered nothing gets zeros, which is a different answer.",
+          "antenna is an assertion, not a measurement: the Hotspot's owner set the gain and height on chain and nothing verifies them. elevationM 0 is the default, so it means not stated at least as often as on the ground. The values are as asserted. The modeled coverage layer clamps them to 1.0 to 15.0 dBi and 0 to 50 m before it uses them.",
+          "A move sets antenna back to null until the service reads it again, normally within minutes, so a response does not pair a new location with the previous site's antenna. A change of gain or height alone can take up to 7 days to appear: check antenna.readAt.",
           "404 for an unknown or malformed address (base58, 40 to 60 characters).",
           "This is the one endpoint built for a request per row, such as a table of a wallet's Hotspots.",
         ],
@@ -101,6 +115,7 @@ export const GROUPS = [
           "Takes a cell of any resolution, in either case. Resolution 12 or coarser returns everything inside it; 13 to 15 is read as its resolution 12 parent.",
           "At most 1,000 Hotspots, active ones first. If a response has 1,000 rows and the last one is still active, the cell holds more: ask for its children instead.",
           "An invalid or empty cell answers 200 with [].",
+          "Every Hotspot carries its antenna block, so an area's asserted gains and heights come with its locations, with no request per Hotspot.",
           "To cover a city or a country, tile it with coarse cells and call this once per cell. The worked example below does exactly that.",
         ],
         returns: "An array of Hotspot objects.",
@@ -496,6 +511,11 @@ export const STATUS_CODES = [
 export const CADENCE = [
   ["Hotspot list", "Hourly", "New Hotspots and location changes are picked up within the hour."],
   ["Active status", "Daily", "One batch per UTC day, covering the previous 24 hours. Anchored to dataThrough, never to the clock."],
+  [
+    "Antenna gain and height",
+    "Weekly",
+    "Each located Hotspot is re-read from chain about once every 7 days, and straight away when its location changes. A change of gain or height alone can take that long to appear. antenna.readAt says when each was read.",
+  ],
   ["Density tiles", "Daily", "Rebuilt from the day's active Hotspots."],
   ["Modeled coverage", "Daily", "A Hotspot is re-modeled only when its location, antenna gain or elevation changes."],
   ["LoRaWAN traffic", "Daily", "From the previous UTC day's packet reports. Windows end on a data day (YYYY-MM-DD)."],

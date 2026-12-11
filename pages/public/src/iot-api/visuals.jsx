@@ -52,6 +52,15 @@ export function formatStamp(value) {
   return `${date.toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC", hourCycle: "h23" })} UTC`;
 }
 
+/** "2.8 dBi at 1 m" for a Hotspot's antenna block. null when there is nothing to say. */
+function antennaLabel(antenna) {
+  if (!antenna) return null;
+  const parts = [];
+  if (antenna.gainDbi != null) parts.push(`${antenna.gainDbi} dBi`);
+  if (antenna.elevationM != null) parts.push(`${antenna.elevationM} m`);
+  return parts.length ? parts.join(" at ") : null;
+}
+
 function cellPolygon(cell, properties = {}) {
   return { type: "Feature", properties, geometry: { type: "Polygon", coordinates: [cellToBoundary(cell, true)] } };
 }
@@ -280,6 +289,7 @@ function HotspotRows({ gateways, send, limit = 5, right }) {
             <div className="truncate font-mono text-[11px] text-content-tertiary">
               {truncateString(g.address, 10, 8)}
               {g.location ? ` · ${g.location.lat.toFixed(4)}, ${g.location.lng.toFixed(4)}` : " · no location"}
+              {antennaLabel(g.antenna) && ` · ${antennaLabel(g.antenna)}`}
             </div>
           </div>
           {right?.(g)}
@@ -383,6 +393,36 @@ function HexList({ data, values, send }) {
   );
 }
 
+/**
+ * The `antenna` block of one Hotspot. Not drawn at all for an answer with no
+ * such key (a cached response from before the API served it).
+ */
+function AssertedAntenna({ antenna, located }) {
+  if (antenna === undefined) return null;
+  if (antenna === null) {
+    return (
+      <Note>
+        antenna is null:{" "}
+        {located
+          ? "the service has not read this Hotspot's antenna at its current location yet."
+          : "the Hotspot has no asserted location, and the service reads located Hotspots only."}
+      </Note>
+    );
+  }
+  return (
+    <div>
+      <div className={CAPTION}>Asserted antenna</div>
+      <div className="mt-1 font-mono text-sm text-content">
+        {antenna.gainDbi == null ? "no gain asserted" : `${antenna.gainDbi} dBi`},{" "}
+        {antenna.elevationM == null ? "no height asserted" : `${antenna.elevationM} m above ground`}
+      </div>
+      <div className="text-[11px] text-content-tertiary">
+        Set by its owner, not measured. Read from chain {formatStamp(antenna.readAt)}.
+      </div>
+    </div>
+  );
+}
+
 function HotspotCard({ data, send }) {
   const names = useOuiNames();
   const one = useMemo(() => [data], [data]);
@@ -420,6 +460,7 @@ function HotspotCard({ data, send }) {
               <div className="font-mono text-[11px] text-content-tertiary">hex {data.location.hex}</div>
             </div>
           )}
+          <AssertedAntenna antenna={data.antenna} located={Boolean(data.location)} />
           {util ? (
             <div className="space-y-2">
               <Figure

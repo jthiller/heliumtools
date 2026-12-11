@@ -133,7 +133,14 @@ export async function scanArea({ bbox, fetchHex, onProgress, signal, ...plan }) 
         const loc = row?.location;
         if (row?.status !== 0 || !loc || seen.has(row.address)) continue;
         if (!inBbox(bbox, loc.lng, loc.lat)) continue;
-        seen.set(row.address, { address: row.address, name: row.name, lat: loc.lat, lng: loc.lng, hex: loc.hex });
+        seen.set(row.address, {
+          address: row.address,
+          name: row.name,
+          lat: loc.lat,
+          lng: loc.lng,
+          hex: loc.hex,
+          ...antennaColumns(row.antenna),
+        });
       }
     });
     done += round.length;
@@ -141,6 +148,18 @@ export async function scanArea({ bbox, fetchHex, onProgress, signal, ...plan }) 
   }
 
   return { hotspots: [...seen.values()], requests: done, incomplete };
+}
+
+/**
+ * A Hotspot's `antenna` block as flat columns. Empty when the API returned
+ * null (not read at the Hotspot's current location) or no key at all.
+ */
+function antennaColumns(antenna) {
+  return {
+    gain_dbi: antenna?.gainDbi ?? null,
+    elevation_m: antenna?.elevationM ?? null,
+    antenna_read_at: antenna?.readAt ?? null,
+  };
 }
 
 function csvCell(value) {
@@ -172,5 +191,6 @@ export function flattenHotspots(gateways) {
     lat: g.location?.lat ?? null,
     lng: g.location?.lng ?? null,
     hex: g.location?.hex ?? null,
+    ...antennaColumns(g.antenna),
   }));
 }

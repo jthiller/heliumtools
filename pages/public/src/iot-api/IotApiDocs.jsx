@@ -398,7 +398,8 @@ for (const cell of cells) {
     if (h.status !== 0 || !h.location) continue;
     const { lat, lng } = h.location;
     if (lng < west || lng > east || lat < south || lat > north) continue;
-    active.set(h.address, { address: h.address, name: h.name, lat, lng });
+    // antenna is the gain (dBi) and height (m) its owner asserted, or null.
+    active.set(h.address, { address: h.address, name: h.name, lat, lng, antenna: h.antenna });
   }
 }
 
@@ -450,7 +451,7 @@ function AreaExample() {
       type: "FeatureCollection",
       features: (state.hotspots || []).map((h) => ({
         type: "Feature",
-        properties: { address: h.address, name: h.name },
+        properties: { address: h.address, name: h.name, gain_dbi: h.gain_dbi, elevation_m: h.elevation_m },
         geometry: { type: "Point", coordinates: [h.lng, h.lat] },
       })),
     }),
@@ -543,7 +544,8 @@ function AreaExample() {
 
           <Note>
             Active means connected to the Helium Packet Router during the most recent reported day. Each row carries the
-            Hotspot&apos;s exact asserted latitude and longitude. For a whole country, use coarser cells (resolution 4,
+            Hotspot&apos;s exact asserted latitude and longitude, and the antenna gain (dBi) and height above ground
+            (m) its owner asserted. For a whole country, use coarser cells (resolution 4,
             about 1,800 km² each), the same loop, and no more than a couple of requests at a time.
           </Note>
           <CodeBlock code={AREA_SNIPPET} preClass="max-h-96 overflow-auto" />
