@@ -464,11 +464,15 @@ supports a `full` mode but this tool always builds data-only. Live tier costs:
 
 Checked 2026-12-10 against the live verifier, with the fork's message rebuilt
 from its source: the 32-byte owner the worker sent until then is refused, and
-the Helium-key form (owner and payer) is co-signed. It has **not** been run
-through the deployed fork: every listed gateway was already issued. A
-`POST /gateways/<an issued mac>/issue` that answers `already_issued` shows the
-fork took the Helium-key `owner`; a 500 "Failed to get gateway add transaction"
-means it refused it.
+the Helium-key form (owner and payer) is co-signed. After that change
+deployed the same day, the deployed fork took the Helium-key `owner`:
+`POST /gateways/<mac>/issue` for a listed gateway in each region that had one
+(US915, EU868) answered `already_issued`, which the worker reaches only after
+the fork's `/add` has answered. A 500 "Failed to get gateway add transaction"
+there would have meant the fork refused it. Still **not** run in production: a
+full issue for a gateway that is not issued yet, the only path that puts the
+fork's own message in front of the verifier. Every listed gateway was already
+issued.
 
 **Onboard** (`POST /onboard`):
 1. Read `keyToAsset` (must exist), `iotInfo` (must NOT exist), `DataOnlyConfig`.
