@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { cellToLatLng, cellToParent, getResolution, latLngToCell } from "h3-js";
-import { AREA_PRESETS, HEX_ROW_CAP, coverCells, flattenHotspots, isBbox, isTruncated, scanArea, scanPlan, toCsv } from "./area.js";
+import { AREA_PRESETS, HEX_ROW_CAP, coverCells, flattenHotspots, isBbox, isTruncated, scanArea, scanPlan, toCsv, toGeoJson } from "./area.js";
 
 const LONDON = AREA_PRESETS.find((p) => p.id === "london").bbox;
 
@@ -156,6 +156,18 @@ test("toCsv writes the rows' own columns and quotes what needs quoting", () => {
   const csv = toCsv([{ address: "a1", name: 'Odd, "Name"', lat: 51.5, lng: -0.12, hex: "8c195da494733ff" }]);
   assert.equal(csv, 'address,name,lat,lng,hex\na1,"Odd, ""Name""",51.5,-0.12,8c195da494733ff\n');
   assert.equal(toCsv([]), "");
+});
+
+test("the area's GeoJSON holds every column its CSV holds, the coordinates as geometry", async () => {
+  const read = { ...hotspot("in", 51.5, -0.12), antenna: { gainDbi: 2.8, elevationM: 0, readAt: "2026-12-10T07:07:22.000Z" } };
+  const { hotspots } = await scanArea({ bbox: LONDON, fetchHex: async () => [read] });
+  const [feature] = toGeoJson(hotspots).features;
+  assert.deepEqual(feature.geometry, { type: "Point", coordinates: [-0.12, 51.5] });
+  const csvColumns = toCsv(hotspots).split("\n")[0].split(",");
+  assert.deepEqual([...Object.keys(feature.properties), "lat", "lng"].sort(), [...csvColumns].sort());
+  // The read time says how old the antenna values are; a height of 0 is a value.
+  assert.equal(feature.properties.antenna_read_at, "2026-12-10T07:07:22.000Z");
+  assert.equal(feature.properties.elevation_m, 0);
 });
 
 test("a hex's CSV says which Hotspots are active, and what antenna each asserts", () => {

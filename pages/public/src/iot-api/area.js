@@ -180,6 +180,22 @@ export function toCsv(rows) {
 }
 
 /**
+ * Rows with `lat` and `lng` as a GeoJSON FeatureCollection of points. Every
+ * other column becomes a property, so the GeoJSON holds what `toCsv` of the
+ * same rows holds and the two downloads cannot drift apart.
+ */
+export function toGeoJson(rows) {
+  return {
+    type: "FeatureCollection",
+    features: rows.map(({ lat, lng, ...properties }) => ({
+      type: "Feature",
+      properties,
+      geometry: { type: "Point", coordinates: [lng, lat] },
+    })),
+  };
+}
+
+/**
  * API Hotspot objects (nested location) as flat rows. Unlike a scan's rows,
  * these keep `status`: a hex lists active and inactive Hotspots together.
  */

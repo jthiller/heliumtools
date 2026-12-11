@@ -8,7 +8,7 @@ import { prefersReducedMotion } from "../lib/useReducedMotion.js";
 import { useWebMcpTools } from "../webmcp/useWebMcpTools.js";
 import { iotApiTools } from "./webmcpTools.js";
 import SampleMap, { useInView } from "./SampleMap.jsx";
-import { AREA_PRESETS, scanArea, toCsv } from "./area.js";
+import { AREA_PRESETS, scanArea, toCsv, toGeoJson } from "./area.js";
 import { callApi, fetchHexHotspots, formatBytes, trimForDisplay } from "./client.js";
 import { BASICS, CADENCE, GROUPS, IOT_API_BASE, STATUS_CODES, VOCABULARY, buildPath, defaultValues } from "./reference.js";
 import { ACCENT, ACTIVE, BUTTON_CLASS, DownloadButton, Figure, Note, VISUALS, fmt, formatDay, formatStamp } from "./visuals.jsx";
@@ -446,17 +446,8 @@ function AreaExample() {
     }),
     [w, s, e, n],
   );
-  const points = useMemo(
-    () => ({
-      type: "FeatureCollection",
-      features: (state.hotspots || []).map((h) => ({
-        type: "Feature",
-        properties: { address: h.address, name: h.name, gain_dbi: h.gain_dbi, elevation_m: h.elevation_m },
-        geometry: { type: "Point", coordinates: [h.lng, h.lat] },
-      })),
-    }),
-    [state.hotspots],
-  );
+  // The map's source and the GeoJSON download: the CSV's rows, as points.
+  const points = useMemo(() => toGeoJson(state.hotspots || []), [state.hotspots]);
 
   return (
     <section id={AREA_SECTION.id} ref={holderRef} className="scroll-mt-6 space-y-4">
