@@ -16,9 +16,11 @@ import {
   countShown,
   fmtWindow,
   groupHits,
+  hasMakerData,
   hitsNear,
   inRange,
   isShown,
+  makerLookup,
   makerName,
   ouiLabel,
   radiusFor,
@@ -425,7 +427,7 @@ test("a dot whose maker is off has no radius; no maker filter changes nothing", 
 test("per-maker counts take each Hotspot once, under the operator filter", () => {
   const { rows, makerRows, layers, scratch } = makerFixture();
   const count = (enabled, on, extra = {}) =>
-    countShown({ rows, layers, enabled: new Set(enabled), win: "30d", range: ANY, scratch, makers: { rows: makerRows, on: on && new Set(on) }, ...extra });
+    countShown({ rows, layers, enabled: new Set(enabled), win: "30d", range: ANY, scratch, makers: { rows: makerRows, on: on && new Set(on) }, perMaker: true, ...extra });
 
   const full = count([12, 44], null);
   // "a" delivered for both operators: one Bobcat, with the packets of both.
@@ -464,14 +466,46 @@ test("shown counts without makers are exactly what they were", () => {
   const args = { rows, layers, enabled: new Set([12, 44]), win: "7d", range: ANY, scratch };
   const plain = countShown(args);
   assert.deepEqual(Object.keys(plain), ["perOui", "unique", "packets"]);
-  const all = countShown({ ...args, makers: { rows: makerRows, on: null } });
+  const all = countShown({ ...args, makers: { rows: makerRows, on: null }, perMaker: true });
   assert.deepEqual(all.perOui, plain.perOui);
   assert.equal(all.unique, plain.unique);
   assert.equal(all.packets, plain.packets);
   // The scratch made without a maker array gets one, and is reused after.
   assert.ok(scratch.seenMaker instanceof Uint32Array);
-  const again = countShown({ ...args, makers: { rows: makerRows, on: null } });
+  const again = countShown({ ...args, makers: { rows: makerRows, on: null }, perMaker: true });
+  assert.ok(all.perMaker instanceof Map);
   assert.deepEqual(again.perMaker, all.perMaker);
+});
+
+test("the maker filter counts the same without the per-maker tallies, which come only when asked", () => {
+  // The operator view with a maker filter passes no perMaker: its counts must
+  // be the ones the tallying call gives, and no perMaker is built.
+  const { rows, makerRows, layers, scratch } = makerFixture();
+  for (const on of [null, [3], [UNKNOWN_MAKER], [7, 0], []]) {
+    for (const enabled of [[12, 44], [44], []]) {
+      for (const range of [ANY, { lo: 10, hi: 100, open: false }]) {
+        const args = { rows, layers, enabled: new Set(enabled), win: "30d", range, scratch, makers: { rows: makerRows, on: on && new Set(on) } };
+        const tallied = countShown({ ...args, perMaker: true });
+        const plain = countShown(args);
+        assert.deepEqual(Object.keys(plain), ["perOui", "unique", "packets"]);
+        assert.deepEqual(plain.perOui, tallied.perOui);
+        assert.equal(plain.unique, tallied.unique);
+        assert.equal(plain.packets, tallied.packets);
+      }
+    }
+  }
+});
+
+test("one maker lookup: an id no row lists, or none, is Unknown", () => {
+  const makerRows = buildMakerRows(MAKER_INDEX);
+  const lookup = makerLookup(makerRows);
+  assert.equal(lookup(3), makerRows[0]);
+  assert.equal(lookup(7), makerRows[1]);
+  for (const id of [0, 42, 1e6, undefined, -1]) assert.equal(lookup(id).id, UNKNOWN_MAKER);
+  assert.equal(hasMakerData(MAKER_INDEX), true);
+  assert.equal(hasMakerData({ makers: [] }), false);
+  assert.equal(hasMakerData({ makers: null }), false);
+  assert.equal(hasMakerData({}), false);
 });
 
 test("a click, the bounds and a clicked spot's rows follow the maker filter", () => {
@@ -513,8 +547,23 @@ test("the view and the maker filter round-trip in the URL, after the other filte
   assert.equal(writeUrlState({ ...base, by: "maker", enabledMakers: new Set(allMakers) }), "by=maker");
   assert.equal(writeUrlState({ ...base, by: "maker", enabledMakers: new Set([7, 0]) }), "by=maker&makers=0,7");
   assert.equal(writeUrlState({ ...base, enabledMakers: new Set() }), "makers=none");
-  // No makers in the build: nothing about makers is written.
+  // No makers in the build: nothing about makers is written, whether the
+  // caller passes null (the agent tool) or the page's empty Set beside an
+  // empty allMakers, for every other filter and either view.
   assert.equal(writeUrlState({ ...base, enabledMakers: null, allMakers: [] }), "");
+  for (const win of ["30d", "7d"]) {
+    for (const enabled of [new Set(allOuis), new Set([12]), new Set()]) {
+      for (const range of [open, { lo: 100, hi: 5000, open: false }]) {
+        for (const by of ["operator", "maker"]) {
+          const rest = { win, enabled, allOuis, range, by };
+          const withNull = writeUrlState({ ...rest, enabledMakers: null, allMakers: [] });
+          assert.equal(writeUrlState({ ...rest, enabledMakers: new Set(), allMakers: [] }), withNull);
+          assert.equal(writeUrlState(rest), withNull);
+          assert.ok(!withNull.includes("makers="));
+        }
+      }
+    }
+  }
   assert.equal(
     writeUrlState({ win: "7d", enabled: new Set([12]), allOuis, range: { lo: 100, hi: 5000, open: false }, by: "maker", enabledMakers: new Set([3]), allMakers }),
     "window=7d&ouis=12&min=100&max=5000&by=maker&makers=3",

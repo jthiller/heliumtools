@@ -14,7 +14,6 @@ import { makeLorawanTrafficTools } from "./webmcpTools.js";
 import useTraffic from "./useTraffic.js";
 import MapCanvas from "./MapCanvas.jsx";
 import {
-  UNKNOWN_MAKER,
   boundsOf,
   buildMakerScene,
   buildScene,
@@ -22,6 +21,7 @@ import {
   countShown,
   groupHits,
   hitsNear,
+  makerLookup,
   readMakerUrlState,
   readUrlState,
   sceneSizes,
@@ -34,6 +34,32 @@ import "./lorawan-traffic.css";
 
 const FILL_ALPHA = 184; // 72%
 const fmt = (n) => numberFormatter.format(n);
+const ouiOf = (row) => row.oui;
+const makerIdOf = (row) => row.id;
+
+/**
+ * A picker's switched-on set, the same for operators and makers. `picked` is
+ * the Set the user chose, or null for every id (the default, and what keeps a
+ * reload's new ids on); `enabled` resolves it against `allIds`. `toggle(id,
+ * on)` flips one id; `setMany(want)` sets exactly the `rows` that pass `want`.
+ * `idOf` must be stable (module-level), so the callbacks keep their identity.
+ */
+function usePickedSet(seedIds, allIds, rows, idOf) {
+  const [picked, setPicked] = useState(() => (seedIds ? new Set(seedIds) : null));
+  const enabled = useMemo(() => new Set(picked === null ? allIds : allIds.filter((id) => picked.has(id))), [picked, allIds]);
+  const toggle = useCallback(
+    (id, on) =>
+      setPicked((prev) => {
+        const next = new Set(prev === null ? allIds : prev);
+        if (on) next.add(id);
+        else next.delete(id);
+        return next;
+      }),
+    [allIds],
+  );
+  const setMany = useCallback((want) => setPicked(new Set((rows ?? []).filter(want).map(idOf))), [rows, idOf]);
+  return { setPicked, enabled, toggle, setMany };
+}
 
 export default function LorawanTrafficMap() {
   const isDark = useDarkMode();
@@ -45,10 +71,8 @@ export default function LorawanTrafficMap() {
   const [seed] = useState(() => readUrlState(new URLSearchParams(window.location.search)));
   const [win, setWin] = useState(seed.win);
   const [storedRange, setStoredRange] = useState({ lo: seed.min ?? 1, hi: seed.max ?? 1, open: seed.max == null });
-  const [picked, setPicked] = useState(seed.ouis ? new Set(seed.ouis) : null); // null = every OUI
   const [makerSeed] = useState(() => readMakerUrlState(new URLSearchParams(window.location.search)));
   const [by, setBy] = useState(makerSeed.by); // "operator" | "maker": what the map is colored by
-  const [pickedMakers, setPickedMakers] = useState(makerSeed.makers ? new Set(makerSeed.makers) : null); // null = every maker
 
   // The camera and the hover live in MapCanvas, so neither re-renders this page.
   const [selection, setSelection] = useState(null); // { lng, lat, hits } for a clicked spot
@@ -63,18 +87,17 @@ export default function LorawanTrafficMap() {
 
   const allOuis = useMemo(() => rows.map((r) => r.oui), [rows]);
   const rowsByOui = useMemo(() => new Map(rows.map((r) => [r.oui, r])), [rows]);
-  const enabled = useMemo(
-    () => new Set(picked === null ? allOuis : allOuis.filter((oui) => picked.has(oui))),
-    [picked, allOuis],
-  );
+  const { setPicked, enabled, toggle: toggleOui, setMany } = usePickedSet(seed.ouis, allOuis, rows, ouiOf);
   // A build without maker data has the operator view only, whatever the URL
   // asked for; the URL is then rewritten without it.
   const view = makerRows ? by : "operator";
   const allMakers = useMemo(() => (makerRows ? makerRows.map((r) => r.id) : []), [makerRows]);
-  const enabledMakers = useMemo(
-    () => new Set(pickedMakers === null ? allMakers : allMakers.filter((id) => pickedMakers.has(id))),
-    [pickedMakers, allMakers],
-  );
+  const {
+    setPicked: setPickedMakers,
+    enabled: enabledMakers,
+    toggle: toggleMaker,
+    setMany: setManyMakers,
+  } = usePickedSet(makerSeed.makers, allMakers, makerRows, makerIdOf);
   // The maker filter ({ rows, on }), or null while it shows every maker. Null
   // is what keeps the operator view's sizes, counts and framing on the exact
   // path they took before makers existed.
@@ -82,8 +105,8 @@ export default function LorawanTrafficMap() {
     () => (makerRows && enabledMakers.size !== allMakers.length ? { rows: makerRows, on: enabledMakers } : null),
     [makerRows, enabledMakers, allMakers],
   );
-  // The counts also need the maker rows whenever the manufacturer picker shows
-  // its per-maker counts.
+  // The counts also need the maker rows, and the per-maker tallies, whenever
+  // the manufacturer picker shows them; the operator view reads neither.
   const countMakers = useMemo(
     () => (view === "maker" ? makerFilter ?? { rows: makerRows, on: null } : makerFilter),
     [view, makerFilter, makerRows],
@@ -93,9 +116,8 @@ export default function LorawanTrafficMap() {
   // reads as "Unknown manufacturer", as everywhere else.
   const makerOf = useMemo(() => {
     if (!makerRows) return null;
-    const byId = new Map(makerRows.map((r) => [r.id, r]));
-    const unknown = byId.get(UNKNOWN_MAKER);
-    return (x) => byId.get(x.maker) ?? unknown;
+    const lookup = makerLookup(makerRows);
+    return (x) => lookup(x.maker);
   }, [makerRows]);
   const max = index ? Math.max(1, index.maxPackets[win]) : 1;
   const range = useMemo(() => clampRange(storedRange, max), [storedRange, max]);
@@ -104,8 +126,8 @@ export default function LorawanTrafficMap() {
 
   const scratch = useMemo(() => ({ seen: new Uint32Array(traffic.hotspotIds), epoch: 0 }), [traffic.hotspotIds]);
   const shown = useMemo(
-    () => countShown({ rows, layers, enabled, win, range: drawnRange, scratch, makers: countMakers }),
-    [rows, layers, enabled, win, drawnRange, scratch, countMakers],
+    () => countShown({ rows, layers, enabled, win, range: drawnRange, scratch, makers: countMakers, perMaker: view === "maker" }),
+    [rows, layers, enabled, win, drawnRange, scratch, countMakers, view],
   );
 
   // ---- URL ----
@@ -113,13 +135,13 @@ export default function LorawanTrafficMap() {
   const { search } = useLocation();
   useEffect(() => {
     if (!index) return undefined;
-    const next = writeUrlState({ win, enabled, allOuis, range, by: view, enabledMakers: makerRows ? enabledMakers : null, allMakers });
+    const next = writeUrlState({ win, enabled, allOuis, range, by: view, enabledMakers, allMakers });
     if (next === search.replace(/^\?/, "")) return undefined;
     // Debounced: a slider drag would otherwise rewrite the URL on every step,
     // and browsers throttle history updates.
     const timer = setTimeout(() => navigate({ search: next ? `?${next}` : "" }, { replace: true }), 400);
     return () => clearTimeout(timer);
-  }, [index, win, enabled, allOuis, range, view, makerRows, enabledMakers, allMakers, search, navigate]);
+  }, [index, win, enabled, allOuis, range, view, enabledMakers, allMakers, search, navigate]);
 
   // ---- camera ----
   // Frames the given operators' dots whose maker is on: what the filters show.
@@ -143,30 +165,6 @@ export default function LorawanTrafficMap() {
     if (!userMoved.current) fitRef.current([...enabled]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [traffic.status]);
-
-  // ---- filters ----
-  const toggleOui = useCallback(
-    (oui, on) =>
-      setPicked((prev) => {
-        const next = new Set(prev === null ? allOuis : prev);
-        if (on) next.add(oui);
-        else next.delete(oui);
-        return next;
-      }),
-    [allOuis],
-  );
-  const setMany = useCallback((want) => setPicked(new Set(rows.filter(want).map((r) => r.oui))), [rows]);
-  const toggleMaker = useCallback(
-    (id, on) =>
-      setPickedMakers((prev) => {
-        const next = new Set(prev === null ? allMakers : prev);
-        if (on) next.add(id);
-        else next.delete(id);
-        return next;
-      }),
-    [allMakers],
-  );
-  const setManyMakers = useCallback((want) => setPickedMakers(new Set((makerRows ?? []).filter(want).map((r) => r.id))), [makerRows]);
 
   // ---- the map's dots ----
   const drawOrder = useMemo(
@@ -223,16 +221,16 @@ export default function LorawanTrafficMap() {
 
   // ---- WebMCP ----
   const live = useRef(null);
-  live.current = { traffic };
+  live.current = traffic;
   const showTraffic = useCallback(async ({ ouis, window: nextWin, minPackets, maxPackets, by: nextBy = "operator", makers = null }, { signal } = {}) => {
     // Wait for every layer: the counts returned below need them all.
     for (;;) {
-      const { status, error } = live.current.traffic;
+      const { status, error } = live.current;
       if (status === "ready") break;
       if (status === "error") throw new Error(error);
       await abortableDelay(250, signal);
     }
-    const data = live.current.traffic;
+    const data = live.current;
     // An unknown OUI or maker id, or the manufacturer view on a build without
     // maker data, is an error rather than a silent no-op.
     const problem = showTrafficError(data, { ouis, by: nextBy, makers });
@@ -261,6 +259,7 @@ export default function LorawanTrafficMap() {
       // With maker rows the counts carry perMaker (`on` null counts every
       // maker without filtering), and the maker filter when one is set.
       makers: makerRows ? { rows: makerRows, on: makers ? nextMakers : null } : null,
+      perMaker: !!makerRows,
     });
     return {
       index: data.index,
@@ -274,7 +273,7 @@ export default function LorawanTrafficMap() {
       makerRows,
       enabledMakers: nextMakers,
     };
-  }, []);
+  }, [setPicked, setPickedMakers]); // both stable: useState setters
   useWebMcpTools(() => makeLorawanTrafficTools({ showTraffic }), []);
 
   // ---- panels ----

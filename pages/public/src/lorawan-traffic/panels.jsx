@@ -280,8 +280,13 @@ function OperatorName({ row, oui, className = "" }) {
   );
 }
 
-function OperatorRow({ row, counts, win, checked, onToggle }) {
-  const total = row.hotspots[win];
+/**
+ * One picker row, operator or maker: the switch, the swatch, the name block
+ * (`children`) and the count column, "shown / all" over the shown packets.
+ * `total` is every Hotspot in the window (a quiet row at 0); `ready` says
+ * `counts` can be read, until then the count reads "…" and "loading".
+ */
+function PickerRow({ id, color, label, checked, onToggle, total, counts, ready, win, children }) {
   const quiet = total === 0;
   return (
     <label
@@ -292,26 +297,42 @@ function OperatorRow({ row, counts, win, checked, onToggle }) {
       <input
         type="checkbox"
         checked={checked}
-        onChange={(e) => onToggle(row.oui, e.target.checked)}
-        aria-label={ouiLabel(row)}
+        onChange={(e) => onToggle(id, e.target.checked)}
+        aria-label={label}
         className="h-4 w-4 shrink-0 rounded border-border text-accent focus:ring-accent/30"
       />
-      <Swatch color={row.color} />
+      <Swatch color={color} />
+      {children}
+      <span className="shrink-0 text-right tabular-nums leading-tight">
+        <span className="block text-xs font-medium text-content">{quiet ? "0" : `${ready ? fmt(counts.pass) : "…"} / ${fmt(total)}`}</span>
+        <span className="block text-[10.5px] text-content-tertiary">
+          {quiet ? `no traffic in ${win}` : ready ? `${fmt(counts.passPackets)} packets` : "loading"}
+        </span>
+      </span>
+    </label>
+  );
+}
+
+function OperatorRow({ row, counts, win, checked, onToggle }) {
+  return (
+    <PickerRow
+      id={row.oui}
+      color={row.color}
+      label={ouiLabel(row)}
+      checked={checked}
+      onToggle={onToggle}
+      total={row.hotspots[win]}
+      counts={counts}
+      ready={counts?.loaded}
+      win={win}
+    >
       <span className="min-w-0 flex-1 leading-tight">
         <span className="block truncate text-[13px] font-semibold text-content" title={row.name ?? undefined}>
           {row.name ?? `OUI ${row.oui}`}
         </span>
         {row.name && <span className="block text-[11.5px] text-content-secondary">OUI {row.oui}</span>}
       </span>
-      <span className="shrink-0 text-right tabular-nums leading-tight">
-        <span className="block text-xs font-medium text-content">
-          {quiet ? "0" : `${counts?.loaded ? fmt(counts.pass) : "…"} / ${fmt(total)}`}
-        </span>
-        <span className="block text-[10.5px] text-content-tertiary">
-          {quiet ? `no traffic in ${win}` : counts?.loaded ? `${fmt(counts.passPackets)} packets` : "loading"}
-        </span>
-      </span>
-    </label>
+    </PickerRow>
   );
 }
 
@@ -379,13 +400,33 @@ function AlsoFiltered({ filter }) {
 /**
  * What the operator and manufacturer pickers share: the view switch and help
  * on one line, search, the load progress, the list box, the bulk actions and
- * the footer lines. `renderList(q, query)` draws the rows for a search.
+ * the footer lines. `rows` are what it lists, filtered by their `search`, and
+ * `renderRow(row)` draws one (with its key); `noun` ("operator" or
+ * "manufacturer") names them in the search label, the empty search and the
+ * "Showing N of M" line, `enabledCount` being N. `helpLabel`/`helpText` are
+ * the "What's an …?" trigger and `shownAllHelp` the count column's.
  * `alsoFiltered` ({ on, of, noun, onReset }, or null) is the other view's
  * filter: it still applies, so it is said under the picker.
  */
-function PickerFrame({ traffic, viewSwitch, help, searchPlaceholder, searchLabel, renderList, onSetMany, onFit, showing, alsoFiltered, listClassName }) {
+function PickerFrame({
+  traffic,
+  viewSwitch,
+  rows,
+  renderRow,
+  noun,
+  enabledCount,
+  helpLabel,
+  helpText,
+  shownAllHelp,
+  searchPlaceholder,
+  onSetMany,
+  onFit,
+  alsoFiltered,
+  listClassName,
+}) {
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
+  const listed = q ? rows.filter((r) => r.search.includes(q)) : rows;
   const loading = traffic.status === "layers";
 
   return (
@@ -393,7 +434,18 @@ function PickerFrame({ traffic, viewSwitch, help, searchPlaceholder, searchLabel
       <div className="px-4 pt-3">
         <div className="flex items-baseline justify-between gap-2">
           <ViewSwitch {...viewSwitch} />
-          <span className="flex items-baseline gap-3">{help}</span>
+          <span className="flex items-baseline gap-3">
+            <Tooltip content={helpText}>
+              <button type="button" aria-label={`${helpLabel} ${helpText}`} className={HELP_TRIGGER}>
+                {helpLabel}
+              </button>
+            </Tooltip>
+            <Tooltip content={shownAllHelp}>
+              <button type="button" className={HELP_TRIGGER}>
+                shown / all
+              </button>
+            </Tooltip>
+          </span>
         </div>
         <div className="relative">
           <MagnifyingGlassIcon className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-content-tertiary" />
@@ -403,7 +455,7 @@ function PickerFrame({ traffic, viewSwitch, help, searchPlaceholder, searchLabel
             onChange={(e) => setQuery(e.target.value)}
             placeholder={searchPlaceholder}
             autoComplete="off"
-            aria-label={searchLabel}
+            aria-label={`Search ${noun}s`}
             className={`${INPUT_CLASS} pl-8 text-xs`}
           />
         </div>
@@ -429,7 +481,11 @@ function PickerFrame({ traffic, viewSwitch, help, searchPlaceholder, searchLabel
           and a card holding it can grow by exactly what "About this data" adds
           rather than squeezing the list to nothing under the buttons. */}
       <div className={`relative mt-2 border-y border-border-muted ${listClassName}`}>
-        <div className="absolute inset-0 overflow-y-auto">{renderList(q, query.trim())}</div>
+        <div className="absolute inset-0 overflow-y-auto">
+          {listed.map(renderRow)}
+          {/* The noun is templated into the leading text so the line keeps the operator list's text nodes. */}
+          {listed.length === 0 && <p className="px-4 py-6 text-center text-xs text-content-tertiary">{`No ${noun} matches “`}{query.trim()}”.</p>}
+        </div>
       </div>
 
       <div className="px-4 py-2.5">
@@ -439,7 +495,7 @@ function PickerFrame({ traffic, viewSwitch, help, searchPlaceholder, searchLabel
           <button type="button" className={SMALL_BUTTON} onClick={() => onSetMany(() => false)}>None</button>
           <button type="button" className={`${SMALL_BUTTON} ml-auto`} onClick={onFit}>Fit map</button>
         </div>
-        <p className="mt-1.5 text-[11px] text-content-tertiary">{showing}</p>
+        <p className="mt-1.5 text-[11px] text-content-tertiary">{`Showing ${fmt(enabledCount)} of ${fmt(rows.length)} ${noun}s`}</p>
         <AlsoFiltered filter={alsoFiltered} />
         {traffic.failed.length > 0 && (
           <div className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-800/50 dark:bg-rose-950/40 dark:text-rose-300">
@@ -468,36 +524,18 @@ export function OperatorPicker({ traffic, shown, enabled, win, onToggle, onSetMa
     <PickerFrame
       traffic={traffic}
       viewSwitch={viewSwitch}
-      help={
-        <>
-          <Tooltip content={OUI_HELP}>
-            <button type="button" aria-label={`What's an OUI? ${OUI_HELP}`} className={HELP_TRIGGER}>
-              What's an OUI?
-            </button>
-          </Tooltip>
-          <Tooltip content={"Located Hotspots in the packet range,\nout of all that delivered for the operator in the time range.\nThe gap at full range is Hotspots with no asserted location."}>
-            <button type="button" className={HELP_TRIGGER}>
-              shown / all
-            </button>
-          </Tooltip>
-        </>
-      }
+      rows={traffic.rows}
+      renderRow={(row) => (
+        <OperatorRow key={row.oui} row={row} counts={shown.perOui.get(row.oui)} win={win} checked={enabled.has(row.oui)} onToggle={onToggle} />
+      )}
+      noun="operator"
+      enabledCount={enabled.size}
+      helpLabel="What's an OUI?"
+      helpText={OUI_HELP}
+      shownAllHelp={"Located Hotspots in the packet range,\nout of all that delivered for the operator in the time range.\nThe gap at full range is Hotspots with no asserted location."}
       searchPlaceholder="Search operator name or OUI number"
-      searchLabel="Search operators"
-      renderList={(q, query) => {
-        const rows = q ? traffic.rows.filter((r) => r.search.includes(q)) : traffic.rows;
-        return (
-          <>
-            {rows.map((row) => (
-              <OperatorRow key={row.oui} row={row} counts={shown.perOui.get(row.oui)} win={win} checked={enabled.has(row.oui)} onToggle={onToggle} />
-            ))}
-            {rows.length === 0 && <p className="px-4 py-6 text-center text-xs text-content-tertiary">No operator matches “{query}”.</p>}
-          </>
-        );
-      }}
       onSetMany={onSetMany}
       onFit={onFit}
-      showing={`Showing ${fmt(enabled.size)} of ${fmt(traffic.rows.length)} operators`}
       alsoFiltered={alsoFiltered}
       listClassName={listClassName}
     />
@@ -505,33 +543,22 @@ export function OperatorPicker({ traffic, shown, enabled, win, onToggle, onSetMa
 }
 
 function MakerRow({ row, counts, loaded, win, checked, onToggle }) {
-  const total = row.hotspots[win];
-  const quiet = total === 0;
-  const ready = loaded && counts;
   return (
-    <label
-      className={`flex cursor-pointer items-center gap-2.5 border-b border-border-muted px-3 py-1.5 transition last:border-b-0 hover:bg-surface-inset ${
-        quiet ? "opacity-50" : ""
-      }`}
+    <PickerRow
+      id={row.id}
+      color={row.color}
+      label={row.name}
+      checked={checked}
+      onToggle={onToggle}
+      total={row.hotspots[win]}
+      counts={counts}
+      ready={loaded && counts}
+      win={win}
     >
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(e) => onToggle(row.id, e.target.checked)}
-        aria-label={row.name}
-        className="h-4 w-4 shrink-0 rounded border-border text-accent focus:ring-accent/30"
-      />
-      <Swatch color={row.color} />
       <span className="block min-w-0 flex-1 truncate text-[13px] font-semibold leading-tight text-content" title={row.collection ?? undefined}>
         {row.name}
       </span>
-      <span className="shrink-0 text-right tabular-nums leading-tight">
-        <span className="block text-xs font-medium text-content">{quiet ? "0" : `${ready ? fmt(counts.pass) : "…"} / ${fmt(total)}`}</span>
-        <span className="block text-[10.5px] text-content-tertiary">
-          {quiet ? `no traffic in ${win}` : ready ? `${fmt(counts.passPackets)} packets` : "loading"}
-        </span>
-      </span>
-    </label>
+    </PickerRow>
   );
 }
 
@@ -549,44 +576,26 @@ export function MakerPicker({ traffic, shown, enabled, win, onToggle, onSetMany,
     <PickerFrame
       traffic={traffic}
       viewSwitch={viewSwitch}
-      help={
-        <>
-          <Tooltip content={MAKER_HELP}>
-            <button type="button" aria-label={`What's a maker? ${MAKER_HELP}`} className={HELP_TRIGGER}>
-              What's a maker?
-            </button>
-          </Tooltip>
-          <Tooltip content={"Located Hotspots in the packet range on the operators that are on,\nout of every Hotspot of the maker that delivered in the time range.\nThe gap at full range is Hotspots with no asserted location."}>
-            <button type="button" className={HELP_TRIGGER}>
-              shown / all
-            </button>
-          </Tooltip>
-        </>
-      }
+      rows={traffic.makerRows}
+      renderRow={(row) => (
+        <MakerRow
+          key={row.id}
+          row={row}
+          counts={shown.perMaker?.get(row.id)}
+          loaded={loaded}
+          win={win}
+          checked={enabled.has(row.id)}
+          onToggle={onToggle}
+        />
+      )}
+      noun="manufacturer"
+      enabledCount={enabled.size}
+      helpLabel="What's a maker?"
+      helpText={MAKER_HELP}
+      shownAllHelp={"Located Hotspots in the packet range on the operators that are on,\nout of every Hotspot of the maker that delivered in the time range.\nThe gap at full range is Hotspots with no asserted location."}
       searchPlaceholder="Search manufacturer name"
-      searchLabel="Search manufacturers"
-      renderList={(q, query) => {
-        const rows = q ? traffic.makerRows.filter((r) => r.search.includes(q)) : traffic.makerRows;
-        return (
-          <>
-            {rows.map((row) => (
-              <MakerRow
-                key={row.id}
-                row={row}
-                counts={shown.perMaker?.get(row.id)}
-                loaded={loaded}
-                win={win}
-                checked={enabled.has(row.id)}
-                onToggle={onToggle}
-              />
-            ))}
-            {rows.length === 0 && <p className="px-4 py-6 text-center text-xs text-content-tertiary">No manufacturer matches “{query}”.</p>}
-          </>
-        );
-      }}
       onSetMany={onSetMany}
       onFit={onFit}
-      showing={`Showing ${fmt(enabled.size)} of ${fmt(traffic.makerRows.length)} manufacturers`}
       alsoFiltered={alsoFiltered}
       listClassName={listClassName}
     />

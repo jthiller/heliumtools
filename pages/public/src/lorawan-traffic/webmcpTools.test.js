@@ -228,6 +228,7 @@ function pageShowTraffic(raw, calls) {
       range,
       scratch: { seen: new Uint32Array(registry.size), epoch: 0 },
       makers: makerRows ? { rows: makerRows, on: filters.makers ? enabledMakers : null } : null,
+      perMaker: !!makerRows,
     });
     return { index, rows, enabled, win: filters.window, range, counts, failed: [], by: filters.by, makerRows, enabledMakers };
   };

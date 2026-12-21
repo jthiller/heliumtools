@@ -1,7 +1,7 @@
 import animalHash from "angry-purple-tiger";
 import { fetchNetworkTraffic, fetchOuiTraffic, TRAFFIC_WINDOWS } from "../lib/iotStatusApi.js";
 import { fetchWellKnownOuiNames } from "../lib/wellKnownOuis.js";
-import { PROP, UNKNOWN_MAKER, buildOuiRows, makerName, writeUrlState } from "./data.js";
+import { PROP, UNKNOWN_MAKER, buildMakerRows, buildOuiRows, hasMakerData, makerLookup, makerName, writeUrlState } from "./data.js";
 
 /** Hotspots returned per page of one OUI's list. */
 const HOTSPOT_PAGE_MAX = 200;
@@ -16,8 +16,8 @@ const WINDOW_SCHEMA = {
   default: "30d",
   description: "Time range: the last 1, 7 or 30 full UTC days ending on the data-through day.",
 };
-const OUI_SCHEMA = { type: "integer", minimum: 0, maximum: 999999999 };
-const MAKER_SCHEMA = { type: "integer", minimum: 0, maximum: 999999999 };
+/** An OUI or a maker id. */
+const ID_SCHEMA = { type: "integer", minimum: 0, maximum: 999999999 };
 
 const OUI_NOTE =
   "An OUI is the ID a LoRaWAN network operator registers on Helium: packets from its devices are routed to it and it pays for them in Data Credits. name is the operator's name from Helium's well-known list, or null when it isn't listed.";
@@ -47,16 +47,11 @@ async function readRows(index, signal) {
 
 /**
  * The index's makers for one window, most Hotspots first (ties by id), with
- * what no maker holds, or null when the build has no manufacturer data. A
- * build that carries `makers: []` (the API resolved none yet) is null here
- * too, not zero rows with everything unresolved: the page and
- * show-lorawan-traffic both treat it as "no manufacturer view", and an agent
- * told "here is the breakdown" by one tool and "this build has no
- * manufacturer data" by the next, for the same build, has no way to tell which
- * is true.
+ * what no maker holds, or null when the build has no manufacturer data
+ * (hasMakerData, the page's rule too).
  */
 function makerSummary(index, win) {
-  if (!index.makers?.length) return null;
+  if (!hasMakerData(index)) return null;
   const rows = index.makers
     .map((m) => ({ id: m.id, name: makerName(m), collection: m.collection, hotspots: m.hotspots[win], packets: m.packets[win] }))
     .sort((a, b) => b.hotspots - a.hotspots || a.id - b.id);
@@ -128,7 +123,7 @@ export function makeLorawanTrafficTools({ showTraffic }) {
             type: "array",
             minItems: 1,
             maxItems: 200,
-            items: OUI_SCHEMA,
+            items: ID_SCHEMA,
             description: "OUIs of the operators to show; every other operator is hidden. Omit for every operator.",
           },
           color_by: {
@@ -141,7 +136,7 @@ export function makeLorawanTrafficTools({ showTraffic }) {
             type: "array",
             minItems: 1,
             maxItems: 200,
-            items: MAKER_SCHEMA,
+            items: ID_SCHEMA,
             description:
               `Maker ids of the manufacturers to show (get-lorawan-traffic-summary lists them); 0 is \"Unknown manufacturer\", the ${UNRESOLVED_NOTE}. Every other manufacturer is hidden. Omit for every manufacturer.`,
           },
@@ -172,8 +167,8 @@ export function makeLorawanTrafficTools({ showTraffic }) {
           allOuis: rows.map((r) => r.oui),
           range,
           by,
-          enabledMakers: makerRows ? enabledMakers : null,
-          allMakers: makerRows ? makerRows.map((r) => r.id) : [],
+          enabledMakers,
+          allMakers: (makerRows ?? []).map((r) => r.id),
         });
         const on = rows.filter((r) => enabled.has(r.oui));
         const makersOn = makerRows ? makerRows.filter((r) => enabledMakers.has(r.id)) : null;
@@ -221,7 +216,7 @@ export function makeLorawanTrafficTools({ showTraffic }) {
       inputSchema: {
         type: "object",
         properties: {
-          oui: { ...OUI_SCHEMA, description: "The operator's OUI number (get-lorawan-traffic-summary lists them)." },
+          oui: { ...ID_SCHEMA, description: "The operator's OUI number (get-lorawan-traffic-summary lists them)." },
           window: WINDOW_SCHEMA,
           offset: { type: "integer", minimum: 0, default: 0, description: "Start at this offset; use pagination.nextOffset for the next page." },
           limit: { type: "integer", minimum: 1, maximum: HOTSPOT_PAGE_MAX, default: 50, description: "Maximum Hotspots on this page." },
@@ -240,10 +235,14 @@ export function makeLorawanTrafficTools({ showTraffic }) {
           readRows(index, signal),
           index.files.ouis.includes(oui) ? fetchOuiTraffic(oui, index.files.oui, index.version, { signal }) : [],
         ]);
-        // A maker id the index doesn't list (the index and a file from builds
-        // either side of a publish) reads as unknown, as it does on the map.
-        const makersById = new Map((index.makers ?? []).map((m) => [m.id, { id: m.id, name: makerName(m) }]));
-        const makerOf = (p) => (p.maker === UNKNOWN_MAKER ? null : makersById.get(p.maker) ?? null);
+        // The map's lookup, so a maker id the index doesn't list reads as
+        // unknown here too; unknown is maker: null.
+        const makerRows = buildMakerRows(index);
+        const lookup = makerRows && makerLookup(makerRows);
+        const makerOf = (p) => {
+          const row = lookup?.(p.maker);
+          return row && row.id !== UNKNOWN_MAKER ? { id: row.id, name: row.name } : null;
+        };
         const key = PROP[win];
         const active = points
           .filter((p) => p[key] > 0)
@@ -263,7 +262,7 @@ export function makeLorawanTrafficTools({ showTraffic }) {
             returned: page.length,
             nextOffset: offset + page.length < active.length ? offset + page.length : null,
           },
-          ...(index.makers?.length ? null : { makersNote: NO_MAKERS }),
+          ...(makerRows ? null : { makersNote: NO_MAKERS }),
         };
       },
     },
