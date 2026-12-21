@@ -46,6 +46,118 @@ export function buildOuiRows(index, names) {
 /** An operator in words: its well-known name with its OUI number, or the number alone. */
 export const ouiLabel = (row) => (row.name ? `${row.name} (OUI ${row.oui})` : `OUI ${row.oui}`);
 
+// ---- maker rows ----
+// A Hotspot's manufacturer is its maker on Helium: the NFT collection it was
+// issued into. The index lists each maker with its Hotspots and packets per
+// window; a per-OUI file tags each point with the maker's id.
+
+/** The maker id a point carries when the API has none for it. Also the Unknown row's id. */
+export const UNKNOWN_MAKER = 0;
+/** Makers ranked past the palette's first 19 colors share this one. */
+export const MAKER_TAIL_COLOR = "#8b9099";
+/**
+ * "Unknown manufacturer": a neutral gray, set apart by having no hue and by
+ * drawing first, at the bottom of the manufacturer scene. Being lighter than
+ * the tail makes it recede only on the light basemap; on the dark one it is
+ * among the brighter marks, and the draw order is what keeps it under.
+ */
+export const MAKER_UNKNOWN_COLOR = "#c3c7cd";
+/**
+ * How many makers get their own color. One short of the palette, not all of
+ * it and not cycled: a cycled palette paints rank 20 in rank 0's red, and a
+ * small maker drawn on top of the biggest one in the same color disappears.
+ */
+const MAKER_COLORS = PALETTE.length - 1;
+
+/** A maker in words: its collection's on-chain name, with the two names that need translating. */
+export function makerName(row) {
+  if (row.id === UNKNOWN_MAKER) return "Unknown manufacturer";
+  if (row.name === "DATAONLY") return "Data-only Hotspots";
+  return row.name ?? "Unnamed collection";
+}
+
+/**
+ * Whether a build carries maker data. One rule for the page and every agent
+ * tool: a build with `makers: []` (the API resolved none yet) has none, not
+ * zero rows with everything unknown, so the manufacturer view, the summary
+ * and the per-Hotspot maker field all say "no manufacturer data" together.
+ */
+export const hasMakerData = (index) => !!index.makers?.length;
+
+/**
+ * The index's makers as the page shows them: most 30-day Hotspots first (ties
+ * by id), colored by that rank with a gray tail, then one "Unknown
+ * manufacturer" row (id UNKNOWN_MAKER) holding what no maker row does. Ranked
+ * by Hotspots, not packets as operators are: this is a fleet breakdown, and it
+ * makes rank the draw order. `name` is the display name (makerName). Null when
+ * the build has no maker data, or lists none: the page then has no
+ * manufacturer view.
+ */
+export function buildMakerRows(index) {
+  if (!hasMakerData(index)) return null;
+  const sorted = [...index.makers].sort((a, b) => b.hotspots["30d"] - a.hotspots["30d"] || a.id - b.id);
+  // What no maker holds, as one more maker, last.
+  sorted.push({ id: UNKNOWN_MAKER, name: null, collection: null, ...index.makersUnresolved });
+  return sorted.map((m, i) => {
+    const color = m.id === UNKNOWN_MAKER ? MAKER_UNKNOWN_COLOR : i < MAKER_COLORS ? palette(i) : MAKER_TAIL_COLOR;
+    const name = makerName(m);
+    return {
+      id: m.id,
+      name,
+      collection: m.collection,
+      color,
+      rgb: hexToRgb(color),
+      rank: i,
+      hotspots: m.hotspots,
+      packets: m.packets,
+      search: `${name} ${m.name ?? ""}`.toLowerCase(),
+    };
+  });
+}
+
+/**
+ * A dense lookup from maker id to the row's slot in `makerRows`, read through
+ * atId. This and atId are the one place the rule "an id no row lists reads as
+ * Unknown" lives (the index and a file from builds either side of a publish):
+ * the Unknown row is id 0, so `slots[0]` is its slot.
+ */
+function makerSlots(makerRows) {
+  let maxId = 0;
+  for (const row of makerRows) if (row.id > maxId) maxId = row.id;
+  const unknown = makerRows.findIndex((row) => row.id === UNKNOWN_MAKER);
+  const slots = new Uint16Array(maxId + 1).fill(unknown);
+  makerRows.forEach((row, i) => {
+    slots[row.id] = i;
+  });
+  return slots;
+}
+/** A dense by-id array's entry for `id`; an id past it, or none, reads as id 0's. */
+const atId = (dense, id) => (id > 0 && id < dense.length ? dense[id] : dense[0]);
+
+/**
+ * The maker row for a maker id, "Unknown manufacturer" for an id no row lists
+ * or none: makerRows' one lookup, for the page's tooltip and clicked spot and
+ * the agent tools.
+ */
+export function makerLookup(makerRows) {
+  const slots = makerSlots(makerRows);
+  return (id) => makerRows[atId(slots, id)];
+}
+
+/**
+ * The maker filter as a dense pass/fail by maker id (1 = shown, read through
+ * atId), or null when it filters nothing. `makers` is { rows, on }: the maker
+ * rows and the Set of ids switched on, `on` null for every maker. Derived from
+ * makerSlots, so the Unknown rule is the same; `slots` is passed by a caller
+ * that already has them.
+ */
+function makerPass(makers, slots = null) {
+  if (!makers?.rows || !makers.on) return null;
+  const { rows, on } = makers;
+  return (slots ?? makerSlots(rows)).map((slot) => (on.has(rows[slot].id) ? 1 : 0));
+}
+const passes = (pass, id) => atId(pass, id) === 1;
+
 // ---- packet range ----
 
 export const SLIDER_MAX = 1000;
@@ -133,13 +245,39 @@ export function assignHotspotIds(points, registry) {
  * Hotspots (one delivering for two OUIs counts once) and `packets`.
  * `scratch` is { seen: Uint32Array, epoch } and is reused between calls: a
  * fresh epoch empties `seen` without clearing it.
+ *
+ * `makers` (optional, { rows, on }: the maker rows and the ids switched on,
+ * `on` null for all) adds the maker filter. `perMaker: true` (it needs
+ * `makers`) also returns `perMaker`, which only the manufacturer picker and
+ * the agent read, so the operator view doesn't tally it for every dot on
+ * every filter move. Each row's count is
+ * what it would show if switched on, under the OTHER dimension's filter: an
+ * operator's `pass` counts its dots whose maker is on, and a maker's counts
+ * the dots of its Hotspots on the operators that are on. `perMaker` is Map id
+ * -> { pass, passPackets }, and its `pass` counts UNIQUE Hotspots: a per-OUI
+ * file holds a Hotspot once, so an operator's count is unique by construction,
+ * but a maker's Hotspot is in every file it delivered for, so it takes a
+ * second epoch array over the same ids (`scratch.seenMaker`, made here when
+ * missing). `unique` and `packets` are then the dots that draw: operator on
+ * and maker on. Without `makers` the result is exactly as before.
  */
-export function countShown({ rows, layers, enabled, win, range, scratch }) {
+export function countShown({ rows, layers, enabled, win, range, scratch, makers = null, perMaker: tally = false }) {
   const key = PROP[win];
   const { lo, hi, open } = range;
   const epoch = ++scratch.epoch;
   const { seen } = scratch;
   const perOui = new Map();
+  const slots = tally && makers?.rows ? makerSlots(makers.rows) : null;
+  const makerOn = makerPass(makers, slots);
+  let seenMaker = null;
+  let makerHotspots = null;
+  let makerPackets = null;
+  if (slots) {
+    if (scratch.seenMaker?.length !== seen.length) scratch.seenMaker = new Uint32Array(seen.length);
+    seenMaker = scratch.seenMaker;
+    makerHotspots = new Uint32Array(makers.rows.length);
+    makerPackets = new Float64Array(makers.rows.length);
+  }
   let unique = 0;
   let packets = 0;
   for (const row of rows) {
@@ -152,6 +290,15 @@ export function countShown({ rows, layers, enabled, win, range, scratch }) {
       for (let i = 0; i < points.length; i++) {
         const p = points[i][key];
         if (p <= 0 || !inRange(p, lo, hi, open)) continue;
+        if (slots && on) {
+          const slot = atId(slots, points[i].maker);
+          makerPackets[slot] += p;
+          if (seenMaker[ids[i]] !== epoch) {
+            seenMaker[ids[i]] = epoch;
+            makerHotspots[slot]++;
+          }
+        }
+        if (makerOn && !passes(makerOn, points[i].maker)) continue;
         pass++;
         passPackets += p;
         if (on && seen[ids[i]] !== epoch) {
@@ -163,11 +310,17 @@ export function countShown({ rows, layers, enabled, win, range, scratch }) {
     if (on) packets += passPackets;
     perOui.set(row.oui, { pass, passPackets, loaded: !!layer });
   }
-  return { perOui, unique, packets };
+  if (!slots) return { perOui, unique, packets };
+  const perMaker = new Map(makers.rows.map((row, i) => [row.id, { pass: makerHotspots[i], passPackets: makerPackets[i] }]));
+  return { perOui, perMaker, unique, packets };
 }
 
-/** [west, south, east, north] over the given OUIs' points, or null if none. */
-export function boundsOf(layers, ouis) {
+/**
+ * [west, south, east, north] over the given OUIs' points, or null if none.
+ * `makers` ({ rows, on }, optional) keeps only the points whose maker is on.
+ */
+export function boundsOf(layers, ouis, makers = null) {
+  const pass = makerPass(makers);
   let w = Infinity;
   let s = Infinity;
   let e = -Infinity;
@@ -175,7 +328,8 @@ export function boundsOf(layers, ouis) {
   for (const oui of ouis) {
     const points = layers.get(oui)?.points;
     if (!points) continue;
-    for (const { lng, lat } of points) {
+    for (const { lng, lat, maker } of points) {
+      if (pass && !passes(pass, maker)) continue;
       if (lng < w) w = lng;
       if (lng > e) e = lng;
       if (lat < s) s = lat;
@@ -231,21 +385,88 @@ export function buildScene(order, layers, alpha = 255) {
 }
 
 /**
+ * The manufacturer view's scene: the same dots and the same shape as
+ * buildScene (`rows` and `rowIndex` are still OPERATOR rows, so the hit tests,
+ * the tooltip and the click list read it unchanged), drawn maker by maker and
+ * colored by maker. Bottom to top: "Unknown manufacturer", then the gray
+ * tail (makers ranked past the palette, largest first), then the colored
+ * makers largest first, so the smallest COLORED maker sits on top; within a
+ * maker, the operator draw order. The tail goes under the colors, not on top
+ * by rank: one gray cannot tell seventeen makers apart, and drawn last it only
+ * hides, in every dense area, the colors that can. The tail is still listed,
+ * counted and filterable in the picker. Recoloring buildScene's arrays would
+ * be cheaper but would leave the small colored makers buried under the three
+ * biggest, whichever operator they delivered for. A counting sort: one pass
+ * to size each maker's run, one to fill it. `makerOrder` is buildMakerRows'
+ * rows, whose index is the rank.
+ */
+export function buildMakerScene(makerOrder, order, layers, alpha = 255) {
+  const slots = makerSlots(makerOrder);
+  const unknown = slots[0];
+  const sizes = new Uint32Array(makerOrder.length);
+  let length = 0;
+  for (const row of order) {
+    const list = layers.get(row.oui)?.points;
+    if (!list) continue;
+    for (const point of list) sizes[atId(slots, point.maker)]++;
+    length += list.length;
+  }
+  // Each maker's first dot: Unknown's run, then the gray tail by rank, then
+  // the colored makers by rank.
+  const runs = [unknown];
+  for (let k = MAKER_COLORS; k < makerOrder.length; k++) if (k !== unknown) runs.push(k);
+  for (let k = 0; k < Math.min(MAKER_COLORS, makerOrder.length); k++) if (k !== unknown) runs.push(k);
+  const next = new Uint32Array(makerOrder.length);
+  let at = 0;
+  for (const k of runs) {
+    next[k] = at;
+    at += sizes[k];
+  }
+  const positions = new Float64Array(length * 2);
+  const colors = new Uint8Array(length * 4);
+  const points = new Array(length);
+  const rowIndex = new Uint16Array(length);
+  const rows = [];
+  for (const row of order) {
+    const list = layers.get(row.oui)?.points;
+    if (!list?.length) continue;
+    const r = rows.push(row) - 1;
+    for (const point of list) {
+      const slot = atId(slots, point.maker);
+      const i = next[slot]++;
+      const [red, green, blue] = makerOrder[slot].rgb;
+      positions[i * 2] = point.lng;
+      positions[i * 2 + 1] = point.lat;
+      colors[i * 4] = red;
+      colors[i * 4 + 1] = green;
+      colors[i * 4 + 2] = blue;
+      colors[i * 4 + 3] = alpha;
+      points[i] = point;
+      rowIndex[i] = r;
+    }
+  }
+  return { length, positions, colors, points, rowIndex, rows };
+}
+
+/**
  * Each dot's drawn size under the filters, index-aligned with the scene:
  * `radius` (px, by its packets in the window) and `lineWidth` (its outline).
- * Both are 0 for a dot the filters hide (operator switched off, no packets in
- * the window, outside the packet range), so it draws nothing and can't be hit.
- * These two arrays are all that is rebuilt when a filter moves.
+ * Both are 0 for a dot the filters hide (operator switched off, maker switched
+ * off, no packets in the window, outside the packet range), so it draws
+ * nothing and can't be hit. These two arrays are all that is rebuilt when a
+ * filter moves. `makers` ({ rows, on }, optional) is the maker filter.
  */
-export function sceneSizes(scene, { enabled, win, range }) {
+export function sceneSizes(scene, { enabled, win, range, makers = null }) {
   const key = PROP[win];
   const { lo, hi, open } = range;
   const { length, points, rowIndex } = scene;
   const on = scene.rows.map((row) => enabled.has(row.oui));
+  const pass = makerPass(makers);
   const radius = new Float32Array(length);
   const lineWidth = new Float32Array(length);
   for (let i = 0; i < length; i++) {
     if (!on[rowIndex[i]]) continue;
+    if (pass && !passes(pass, points[i].maker)) continue;
     const p = points[i][key];
     if (p <= 0 || !inRange(p, lo, hi, open)) continue;
     radius[i] = radiusFor(p);
@@ -320,17 +541,21 @@ export function isShown(point, win, { lo, hi, open }) {
 
 /**
  * The clicked dots the map still shows under the current filters: operator
- * switched on, packets in the window, inside the packet range. A clicked
- * spot's list is built from these, so it never names a Hotspot whose dot is
- * gone. Returns [] when nothing at the spot is shown any more.
+ * switched on, maker switched on (`makers`, { rows, on }, optional), packets
+ * in the window, inside the packet range. A clicked spot's list is built from
+ * these, so it never names a Hotspot whose dot is gone. Returns [] when
+ * nothing at the spot is shown any more.
  */
-export function shownHits(hits, { enabled, win, range }) {
-  return hits.filter(({ oui, point }) => enabled.has(oui) && isShown(point, win, range));
+export function shownHits(hits, { enabled, win, range, makers = null }) {
+  const pass = makerPass(makers);
+  return hits.filter(({ oui, point }) => enabled.has(oui) && (!pass || passes(pass, point.maker)) && isShown(point, win, range));
 }
 
 /**
  * Clicked dots grouped into one row per Hotspot, busiest first: { address,
- * lng, lat, total, per: [{ oui, packets }] } with `per` busiest first too.
+ * lng, lat, maker, total, per: [{ oui, packets }] } with `per` busiest first
+ * too. `maker` is the Hotspot's maker id (one per Hotspot, so its first dot
+ * says it), UNKNOWN_MAKER when the point carries none.
  * `sameSpot` says whether every row shares one coordinate.
  */
 export function groupHits(hits, win) {
@@ -338,7 +563,7 @@ export function groupHits(hits, win) {
   const byAddress = new Map();
   for (const { oui, point } of hits) {
     let row = byAddress.get(point.address);
-    if (!row) byAddress.set(point.address, (row = { address: point.address, lng: point.lng, lat: point.lat, total: 0, per: [] }));
+    if (!row) byAddress.set(point.address, (row = { address: point.address, lng: point.lng, lat: point.lat, maker: point.maker ?? UNKNOWN_MAKER, total: 0, per: [] }));
     if (row.per.some((x) => x.oui === oui)) continue;
     row.per.push({ oui, packets: point[key] });
     row.total += point[key];
@@ -349,26 +574,75 @@ export function groupHits(hits, win) {
   return { rows, sameSpot };
 }
 
+// ---- agent requests ----
+
+/**
+ * Why a show-lorawan-traffic request can't be applied to this load, or null.
+ * `ouis` and `makers` are id lists or null (every one); `by` is "operator" or
+ * "maker". An unknown OUI or maker id is an error, not a silent no-op, and so
+ * is asking a build without maker data (`makerRows` null) for the manufacturer
+ * view or a maker filter: falling back to operators would hand the agent
+ * counts for a map it didn't ask for. The page's showTraffic throws this.
+ */
+export function showTrafficError({ index, rows, makerRows }, { ouis = null, by = "operator", makers = null }) {
+  const knownOuis = new Set(rows.map((r) => r.oui));
+  const unknownOuis = (ouis || []).filter((oui) => !knownOuis.has(oui));
+  if (unknownOuis.length) {
+    return `no operator with OUI ${unknownOuis.join(", ")} delivered packets in the 30 days to ${index.dataThrough}. get-lorawan-traffic-summary lists the ones that did.`;
+  }
+  if (!makerRows && (by === "maker" || makers)) {
+    return `this build of the traffic data (through ${index.dataThrough}) has no manufacturer data yet, so the map can only be colored and filtered by operator.`;
+  }
+  const knownMakers = new Set((makerRows ?? []).map((r) => r.id));
+  const unknownMakers = (makers || []).filter((id) => !knownMakers.has(id));
+  if (unknownMakers.length) {
+    return `no manufacturer with maker id ${unknownMakers.join(", ")} is in the build through ${index.dataThrough}. get-lorawan-traffic-summary lists the ones that are.`;
+  }
+  return null;
+}
+
 // ---- URL state ----
-// ?window=7d&ouis=12,691&min=100&max=5000. Every parameter is optional: the
-// defaults are the 30-day window, every OUI, and the full packet range.
+// ?window=7d&ouis=12,691&min=100&max=5000&by=maker&makers=3,7. Every
+// parameter is optional: the defaults are the 30-day window, every OUI, the
+// full packet range, the operator view and every maker.
+
+/** An id-list parameter: null when absent or with no valid id (every one), [] for "none", else the ids deduped. */
+function readIdList(params, name) {
+  const raw = params.get(name);
+  if (raw === "none") return [];
+  if (!raw) return null;
+  const ids = raw.split(",").map((s) => (/^\d{1,9}$/.test(s) ? Number(s) : NaN)).filter(Number.isInteger);
+  return ids.length ? [...new Set(ids)] : null;
+}
 
 /** Parse the URL's filters. Unknown or malformed values fall back to defaults. */
 export function readUrlState(params) {
   const win = WINDOWS.includes(params.get("window")) ? params.get("window") : DEFAULT_WINDOW;
-  const raw = params.get("ouis");
-  let ouis = null; // null = every OUI
-  if (raw === "none") ouis = [];
-  else if (raw) {
-    const ids = raw.split(",").map((s) => (/^\d{1,9}$/.test(s) ? Number(s) : NaN)).filter(Number.isInteger);
-    if (ids.length) ouis = [...new Set(ids)];
-  }
+  const ouis = readIdList(params, "ouis"); // null = every OUI
   const whole = (name) => (/^\d{1,12}$/.test(params.get(name) || "") ? Math.max(1, Number(params.get(name))) : null);
   return { win, ouis, min: whole("min"), max: whole("max") };
 }
 
-/** The query string for the current filters ("" at the defaults). */
-export function writeUrlState({ win, enabled, allOuis, range }) {
+/**
+ * Parse the URL's view and maker filter: `by` ("operator", or "maker" for
+ * by=maker) and `makers` (null = every maker, [] for makers=none, else ids;
+ * 0 is "Unknown manufacturer"). Kept apart from readUrlState so its result,
+ * which the page and tests read whole, keeps its shape. An id no maker row
+ * lists is dropped by the page, as an unknown OUI is.
+ */
+export function readMakerUrlState(params) {
+  const by = params.get("by") === "maker" ? "maker" : "operator";
+  return { by, makers: readIdList(params, "makers") };
+}
+
+/**
+ * The query string for the current filters ("" at the defaults). `by`,
+ * `enabledMakers` and `allMakers` (ids) are optional and written after the
+ * rest, so a URL without them reads as it always did. A build with no makers
+ * writes nothing about them whether `enabledMakers` is null or an empty Set
+ * beside an empty `allMakers`.
+ */
+export function writeUrlState({ win, enabled, allOuis, range, by = "operator", enabledMakers = null, allMakers = [] }) {
   const params = new URLSearchParams();
   if (win !== DEFAULT_WINDOW) params.set("window", win);
   if (enabled.size !== allOuis.length) {
@@ -376,6 +650,10 @@ export function writeUrlState({ win, enabled, allOuis, range }) {
   }
   if (range.lo > 1) params.set("min", String(range.lo));
   if (!range.open) params.set("max", String(range.hi));
+  if (by === "maker") params.set("by", "maker");
+  if (enabledMakers && enabledMakers.size !== allMakers.length) {
+    params.set("makers", enabledMakers.size ? allMakers.filter((id) => enabledMakers.has(id)).sort((a, b) => a - b).join(",") : "none");
+  }
   // Commas are legal in a query string; keep them readable.
   return params.toString().replace(/%2C/g, ",");
 }
