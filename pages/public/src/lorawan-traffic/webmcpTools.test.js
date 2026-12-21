@@ -209,8 +209,8 @@ test("per-operator points keep only located, addressed Hotspots", () => {
     ],
   });
   assert.deepEqual(points, [
-    { address: "ok", lng: 10.5, lat: -3.25, p1: 1, p7: 2, p30: 3 },
-    { address: "odd", lng: 1, lat: 1, p1: 0, p7: 0, p30: 0 },
+    { address: "ok", lng: 10.5, lat: -3.25, p1: 1, p7: 2, p30: 3, maker: 0 },
+    { address: "odd", lng: 1, lat: 1, p1: 0, p7: 0, p30: 0, maker: 0 },
   ]);
   assert.deepEqual(normalizeTrafficPoints(null), []);
   assert.deepEqual(normalizeTrafficPoints({ features: "nope" }), []);

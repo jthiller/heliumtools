@@ -300,6 +300,23 @@ async function requestNetworkTraffic({ signal } = {}) {
       packets: perWindow((w) => o[`packets${w}`]),
     }));
   const listed = new Set(ouis.map((o) => o.oui));
+  // Makers (the NFT collection each Hotspot was issued into). `null` when the
+  // build has none: a build published before the API carried makers omits the
+  // key, and that absence is the one signal the page and its tools read as "no
+  // manufacturer view". An empty array is a build with makers where none was
+  // resolved yet, which is a different answer.
+  const seenMakers = new Set();
+  const makers = Array.isArray(data.makers)
+    ? data.makers
+        .filter((m) => Number.isInteger(m?.id) && m.id > 0 && !seenMakers.has(m.id) && seenMakers.add(m.id))
+        .map((m) => ({
+          id: m.id,
+          name: typeof m.name === "string" && m.name.trim() ? m.name.trim() : null,
+          collection: typeof m.collection === "string" && m.collection ? m.collection : null,
+          hotspots: perWindow((w) => m[`gateways${w}`]),
+          packets: perWindow((w) => m[`packets${w}`]),
+        }))
+    : null;
   return {
     published: true,
     dataThrough: data.dataThrough,
@@ -323,13 +340,22 @@ async function requestNetworkTraffic({ signal } = {}) {
       // arrive for an OUI the index has no row for.
       ouis: (Array.isArray(data.files.ouis) ? data.files.ouis : []).filter((id) => listed.has(id)),
     },
+    makers,
+    // Hotspots in the totals with no resolved maker (not read yet, or unknown
+    // to the API's inventory). Zeros when absent.
+    makersUnresolved: {
+      hotspots: perWindow((w) => data.makersUnresolved?.[`gateways${w}`]),
+      packets: perWindow((w) => data.makersUnresolved?.[`packets${w}`]),
+    },
   };
 }
 
 /**
  * The network-wide utilization index: the data-through day, each window's
  * dates, network totals, and one row per OUI ({ oui, hotspots, packets }, each
- * keyed by window), plus where the per-OUI files live. The API says "gateways";
+ * keyed by window), plus where the per-OUI files live. `makers` is one row per
+ * maker ({ id, name, collection, hotspots, packets }), or null when the build
+ * has no maker data; `makersUnresolved` is what no maker row holds. The API says "gateways";
  * this site says Hotspots. Returns `{ published: false }` on 404 (no build
  * published); throws on any other failure. Shared for 30 s so the page and its
  * WebMCP tools make one request between them.
@@ -338,7 +364,9 @@ export const fetchNetworkTraffic = dedupeAsync(requestNetworkTraffic, 30_000, { 
 
 /**
  * A per-OUI FeatureCollection as plain point records: { address, lng, lat,
- * p1, p7, p30 } (packets delivered in the 1/7/30-day windows). Anything
+ * p1, p7, p30, maker } (packets delivered in the 1/7/30-day windows; `maker`
+ * is the API's maker id, 0 when the file carries none: unresolved, or a build
+ * from before makers). Anything
  * malformed yields []; features without a Point geometry, finite coordinates
  * or an address are skipped.
  */
@@ -352,7 +380,7 @@ export function normalizeTrafficPoints(geojson) {
     const [lng, lat] = g.coordinates;
     if (!Number.isFinite(lng) || !Number.isFinite(lat)) continue;
     if (!p || typeof p.address !== "string" || !p.address) continue;
-    out.push({ address: p.address, lng, lat, p1: count(p.packets1d), p7: count(p.packets7d), p30: count(p.packets30d) });
+    out.push({ address: p.address, lng, lat, p1: count(p.packets1d), p7: count(p.packets7d), p30: count(p.packets30d), maker: Number.isInteger(p.maker) && p.maker > 0 ? p.maker : 0 });
   }
   return out;
 }
