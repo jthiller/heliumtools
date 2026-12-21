@@ -552,6 +552,33 @@ export function groupHits(hits, win) {
   return { rows, sameSpot };
 }
 
+// ---- agent requests ----
+
+/**
+ * Why a show-lorawan-traffic request can't be applied to this load, or null.
+ * `ouis` and `makers` are id lists or null (every one); `by` is "operator" or
+ * "maker". An unknown OUI or maker id is an error, not a silent no-op, and so
+ * is asking a build without maker data (`makerRows` null) for the manufacturer
+ * view or a maker filter: falling back to operators would hand the agent
+ * counts for a map it didn't ask for. The page's showTraffic throws this.
+ */
+export function showTrafficError({ index, rows, makerRows }, { ouis = null, by = "operator", makers = null }) {
+  const knownOuis = new Set(rows.map((r) => r.oui));
+  const unknownOuis = (ouis || []).filter((oui) => !knownOuis.has(oui));
+  if (unknownOuis.length) {
+    return `no operator with OUI ${unknownOuis.join(", ")} delivered packets in the 30 days to ${index.dataThrough}. get-lorawan-traffic-summary lists the ones that did.`;
+  }
+  if (!makerRows && (by === "maker" || makers)) {
+    return `this build of the traffic data (through ${index.dataThrough}) has no manufacturer data yet, so the map can only be colored and filtered by operator.`;
+  }
+  const knownMakers = new Set((makerRows ?? []).map((r) => r.id));
+  const unknownMakers = (makers || []).filter((id) => !knownMakers.has(id));
+  if (unknownMakers.length) {
+    return `no manufacturer with maker id ${unknownMakers.join(", ")} is in the build through ${index.dataThrough}. get-lorawan-traffic-summary lists the ones that are.`;
+  }
+  return null;
+}
+
 // ---- URL state ----
 // ?window=7d&ouis=12,691&min=100&max=5000&by=maker&makers=3,7. Every
 // parameter is optional: the defaults are the 30-day window, every OUI, the

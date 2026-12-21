@@ -26,6 +26,7 @@ import {
   readMakerUrlState,
   readUrlState,
   sceneSizes,
+  showTrafficError,
   shownHits,
   sliderToThreshold,
   thresholdToSlider,
@@ -501,4 +502,18 @@ test("the view and the maker filter round-trip in the URL, after the other filte
   );
   const back = read("window=7d&ouis=12&min=100&max=5000&by=maker&makers=3");
   assert.deepEqual(back, { by: "maker", makers: [3] });
+});
+
+test("an agent's request names only operators and makers this load has", () => {
+  const index = { ...MAKER_INDEX, dataThrough: "2026-11-09" };
+  const load = { index, rows: buildOuiRows(INDEX, NAMES), makerRows: buildMakerRows(MAKER_INDEX) };
+  assert.equal(showTrafficError(load, {}), null);
+  assert.equal(showTrafficError(load, { ouis: [12], by: "maker", makers: [3, UNKNOWN_MAKER] }), null);
+  assert.match(showTrafficError(load, { ouis: [12, 999] }), /no operator with OUI 999 delivered packets in the 30 days to 2026-11-09/);
+  assert.match(showTrafficError(load, { makers: [3, 42] }), /no manufacturer with maker id 42/);
+  // Without maker rows there is no manufacturer view and no maker filter to set.
+  const plain = { ...load, makerRows: null };
+  assert.equal(showTrafficError(plain, { ouis: [44] }), null);
+  assert.match(showTrafficError(plain, { by: "maker" }), /has no manufacturer data yet/);
+  assert.match(showTrafficError(plain, { makers: [3] }), /has no manufacturer data yet/);
 });

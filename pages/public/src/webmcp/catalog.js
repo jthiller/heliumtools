@@ -152,7 +152,7 @@ export const TOOL_CATALOG = [
     entry: "spa",
     title: "LoRaWAN Traffic Map",
     summary:
-      "Network-wide map of Helium LoRaWAN (IoT) traffic: every Hotspot that delivered packets in the last 1, 7 or 30 full UTC days, colored by the network operator that received them. Operators are identified by OUI (the ID an operator registers on Helium) and named where Helium's well-known list has a name. Read network and per-operator totals, list the Hotspots delivering for one operator, or set the map's operators, time range and packet range. Filters live in the URL (?window=7d&ouis=12,492&min=100&max=5000). Data is rebuilt daily; no wallet.",
+      "Network-wide map of Helium LoRaWAN (IoT) traffic: every Hotspot that delivered packets in the last 1, 7 or 30 full UTC days, colored by the network operator that received them or by the Hotspot's manufacturer. Operators are identified by OUI (the ID an operator registers on Helium) and named where Helium's well-known list has a name; a manufacturer is the Hotspot's maker on Helium, named by its on-chain NFT collection. Read network, per-operator and per-manufacturer totals, list the Hotspots delivering for one operator with their manufacturer, or set what the map is colored by, its operators, manufacturers, time range and packet range. Filters live in the URL (?window=7d&ouis=12,492&min=100&max=5000&by=maker&makers=3,7). Data is rebuilt daily; no wallet.",
     tools: ["get-lorawan-traffic-summary", "show-lorawan-traffic", "get-operator-hotspots"],
   },
   {

@@ -25,6 +25,7 @@ import {
   readMakerUrlState,
   readUrlState,
   sceneSizes,
+  showTrafficError,
   shownHits,
   writeUrlState,
 } from "./data.js";
@@ -122,9 +123,11 @@ export default function LorawanTrafficMap() {
 
   // ---- camera ----
   // Frames the given operators' dots whose maker is on: what the filters show.
+  // `makers` defaults to the rendered maker filter; showTraffic passes the one
+  // it is about to set, since its state update hasn't rendered yet.
   const fitTo = useCallback(
-    (ouis) => {
-      const bounds = boundsOf(layers, ouis.length ? ouis : allOuis, makerFilter);
+    (ouis, makers = makerFilter) => {
+      const bounds = boundsOf(layers, ouis.length ? ouis : allOuis, makers);
       if (bounds) mapRef.current?.fitBounds(bounds);
     },
     [layers, allOuis, makerFilter],
@@ -220,8 +223,8 @@ export default function LorawanTrafficMap() {
 
   // ---- WebMCP ----
   const live = useRef(null);
-  live.current = { traffic, rowsByOui };
-  const showTraffic = useCallback(async ({ ouis, window: nextWin, minPackets, maxPackets }, { signal } = {}) => {
+  live.current = { traffic };
+  const showTraffic = useCallback(async ({ ouis, window: nextWin, minPackets, maxPackets, by: nextBy = "operator", makers = null }, { signal } = {}) => {
     // Wait for every layer: the counts returned below need them all.
     for (;;) {
       const { status, error } = live.current.traffic;
@@ -230,22 +233,24 @@ export default function LorawanTrafficMap() {
       await abortableDelay(250, signal);
     }
     const data = live.current.traffic;
-    const known = live.current.rowsByOui;
-    const unknown = (ouis || []).filter((oui) => !known.has(oui));
-    if (unknown.length) {
-      throw new Error(
-        `no operator with OUI ${unknown.join(", ")} delivered packets in the 30 days to ${data.index.dataThrough}. get-lorawan-traffic-summary lists the ones that did.`,
-      );
-    }
+    // An unknown OUI or maker id, or the manufacturer view on a build without
+    // maker data, is an error rather than a silent no-op.
+    const problem = showTrafficError(data, { ouis, by: nextBy, makers });
+    if (problem) throw new Error(problem);
+    const { makerRows } = data;
+    const nextMakers = makerRows ? new Set(makers || makerRows.map((r) => r.id)) : null;
+    const nextMakerFilter = makers ? { rows: makerRows, on: nextMakers } : null;
     const nextEnabled = new Set(ouis || data.rows.map((r) => r.oui));
     const nextMax = Math.max(1, data.index.maxPackets[nextWin]);
     const nextRange = clampRange({ lo: minPackets, hi: maxPackets ?? 1, open: maxPackets == null }, nextMax);
     setWin(nextWin);
     setStoredRange(nextRange);
     setPicked(ouis ? nextEnabled : null);
+    setBy(nextBy);
+    setPickedMakers(makers ? nextMakers : null);
     setSelection(null);
     userMoved.current = true; // the agent placed the camera; don't re-frame over it
-    fitRef.current([...nextEnabled]);
+    fitRef.current([...nextEnabled], nextMakerFilter);
     const counts = countShown({
       rows: data.rows,
       layers: data.layers,
@@ -253,8 +258,22 @@ export default function LorawanTrafficMap() {
       win: nextWin,
       range: nextRange,
       scratch: { seen: new Uint32Array(data.hotspotIds), epoch: 0 },
+      // With maker rows the counts carry perMaker (`on` null counts every
+      // maker without filtering), and the maker filter when one is set.
+      makers: makerRows ? { rows: makerRows, on: makers ? nextMakers : null } : null,
     });
-    return { index: data.index, rows: data.rows, enabled: nextEnabled, win: nextWin, range: nextRange, counts, failed: data.failed };
+    return {
+      index: data.index,
+      rows: data.rows,
+      enabled: nextEnabled,
+      win: nextWin,
+      range: nextRange,
+      counts,
+      failed: data.failed,
+      by: nextBy,
+      makerRows,
+      enabledMakers: nextMakers,
+    };
   }, []);
   useWebMcpTools(() => makeLorawanTrafficTools({ showTraffic }), []);
 
