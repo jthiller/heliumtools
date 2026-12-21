@@ -373,6 +373,25 @@ test("the maker scene draws Unknown at the bottom, then the largest maker first,
   assert.equal(buildMakerScene(makerRows, rows, new Map()).length, 0);
 });
 
+test("the gray tail draws under the colored makers, above Unknown, the smallest colored maker on top", () => {
+  // 21 makers: ranks 0-18 colored, 19 and 20 the gray tail.
+  const makers = Array.from({ length: 21 }, (_, i) => ({ id: i + 1, name: `M${i + 1}`, collection: `C${i + 1}`, hotspots: w(0, 0, 100 - i), packets: w(0, 0, 1) }));
+  const makerRows = buildMakerRows({ makers, makersUnresolved: { hotspots: w(0, 0, 1), packets: w(0, 0, 1) } });
+  assert.equal(makerRows[19].color, MAKER_TAIL_COLOR);
+  const rows = buildOuiRows(INDEX, NAMES);
+  // One dot per maker id, listed smallest first so the order can only come from the sort.
+  const ids = [21, 20, 19, 2, 1, 0];
+  const layers = new Map([[12, { points: ids.map((id) => made(id, `m${id}`, 0, 0, 1, 1, 1)) }], [44, { points: [] }], [492, { points: [] }]]);
+  const scene = buildMakerScene(makerRows, rows, layers, 184);
+  // Unknown, then the tail largest first (ids 20, 21), then the colors largest
+  // first (ids 1, 2), so the smallest colored maker is drawn last.
+  assert.deepEqual(scene.points.map((p) => p.maker), [0, 20, 21, 1, 2, 19]);
+  const color = (i) => [...scene.colors.slice(i * 4, i * 4 + 3)];
+  assert.deepEqual(color(1), makerRows[19].rgb, "the tail is gray");
+  assert.deepEqual(color(5), makerRows[18].rgb, "rank 18 (id 19) is the last colored maker, on top");
+  assert.equal(scene.length, ids.length);
+});
+
 test("the operator scene is the same with or without makers on the points", () => {
   const plain = fixture();
   const withMakers = makerFixture();

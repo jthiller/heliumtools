@@ -55,7 +55,12 @@ export const ouiLabel = (row) => (row.name ? `${row.name} (OUI ${row.oui})` : `O
 export const UNKNOWN_MAKER = 0;
 /** Makers ranked past the palette's first 19 colors share this one. */
 export const MAKER_TAIL_COLOR = "#8b9099";
-/** "Unknown manufacturer": lighter, so it recedes under every named maker. */
+/**
+ * "Unknown manufacturer": a neutral gray, set apart by having no hue and by
+ * drawing first, at the bottom of the manufacturer scene. Being lighter than
+ * the tail makes it recede only on the light basemap; on the dark one it is
+ * among the brighter marks, and the draw order is what keeps it under.
+ */
 export const MAKER_UNKNOWN_COLOR = "#c3c7cd";
 /**
  * How many makers get their own color. One short of the palette, not all of
@@ -373,12 +378,17 @@ export function buildScene(order, layers, alpha = 255) {
  * The manufacturer view's scene: the same dots and the same shape as
  * buildScene (`rows` and `rowIndex` are still OPERATOR rows, so the hit tests,
  * the tooltip and the click list read it unchanged), drawn maker by maker and
- * colored by maker. "Unknown manufacturer" draws first, at the bottom, then
- * the largest maker first so small makers sit on top; within a maker, the
- * operator draw order. Recoloring buildScene's arrays would be cheaper but
- * would leave the tail makers buried under the three biggest, whichever
- * operator they delivered for. A counting sort: one pass to size each maker's
- * run, one to fill it. `makerOrder` is buildMakerRows' rows.
+ * colored by maker. Bottom to top: "Unknown manufacturer", then the gray
+ * tail (makers ranked past the palette, largest first), then the colored
+ * makers largest first, so the smallest COLORED maker sits on top; within a
+ * maker, the operator draw order. The tail goes under the colors, not on top
+ * by rank: one gray cannot tell seventeen makers apart, and drawn last it only
+ * hides, in every dense area, the colors that can. The tail is still listed,
+ * counted and filterable in the picker. Recoloring buildScene's arrays would
+ * be cheaper but would leave the small colored makers buried under the three
+ * biggest, whichever operator they delivered for. A counting sort: one pass
+ * to size each maker's run, one to fill it. `makerOrder` is buildMakerRows'
+ * rows, whose index is the rank.
  */
 export function buildMakerScene(makerOrder, order, layers, alpha = 255) {
   const slots = makerSlots(makerOrder);
@@ -391,12 +401,14 @@ export function buildMakerScene(makerOrder, order, layers, alpha = 255) {
     for (const point of list) sizes[slotOf(slots, point.maker)]++;
     length += list.length;
   }
-  // Each maker's first dot: Unknown's run, then every other maker by rank.
+  // Each maker's first dot: Unknown's run, then the gray tail by rank, then
+  // the colored makers by rank.
+  const runs = [unknown];
+  for (let k = MAKER_COLORS; k < makerOrder.length; k++) if (k !== unknown) runs.push(k);
+  for (let k = 0; k < Math.min(MAKER_COLORS, makerOrder.length); k++) if (k !== unknown) runs.push(k);
   const next = new Uint32Array(makerOrder.length);
-  let at = sizes[unknown];
-  next[unknown] = 0;
-  for (let k = 0; k < makerOrder.length; k++) {
-    if (k === unknown) continue;
+  let at = 0;
+  for (const k of runs) {
     next[k] = at;
     at += sizes[k];
   }

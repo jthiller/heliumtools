@@ -627,8 +627,9 @@ export function AboutData({ index, namesLoaded, makersAvailable = false }) {
             <li>{MAKER_HELP}</li>
             <li>
               Manufacturer names are the collection names on chain, so a distributor that issued Hotspots under its own name appears
-              under that name. Data-only Hotspots are issued without a maker and appear as “Data-only Hotspots”. A Hotspot whose maker
-              the API has not read yet is under “Unknown manufacturer”.
+              under that name. Data-only Hotspots are issued without a maker and appear as “Data-only Hotspots”. A Hotspot with no
+              resolved maker is under “Unknown manufacturer”: the API has not read it yet, read it and found no IoT info account or
+              collection, or does not know the Hotspot.
             </li>
             <li>
               The packet range applies per operator in the manufacturer view too: a Hotspot that delivered for two operators is two dots

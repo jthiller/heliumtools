@@ -113,6 +113,9 @@ test("cancelling a read aborts its request and stays an abort", async () => {
 test("the page's tools are the ones the catalog promises", () => {
   const names = makeLorawanTrafficTools({ showTraffic() {} }).map((t) => t.name);
   assert.deepEqual(TOOL_CATALOG.find((t) => t.path === "/lorawan-traffic")?.tools, names);
+  // The two reads say they are read-only; show-lorawan-traffic changes the page's state, so it does not.
+  const readOnly = Object.fromEntries(makeLorawanTrafficTools({ showTraffic() {} }).map((t) => [t.name, t.annotations?.readOnlyHint === true]));
+  assert.deepEqual(readOnly, { "get-lorawan-traffic-summary": true, "show-lorawan-traffic": false, "get-operator-hotspots": true });
 });
 
 test("the summary lists operators busiest first for the window, named where well-known", async () => {
@@ -308,7 +311,7 @@ test("a build without manufacturer data refuses the manufacturer view and maker 
   // The operator view still answers, and says why there is no maker breakdown.
   const plain = read(await tool.execute({}));
   assert.equal(plain.makers, null);
-  assert.match(plain.makersNote, /no manufacturer data yet/);
+  assert.match(plain.makersNote, /no manufacturer data in this build yet/);
   assert.equal(plain.url, "/lorawan-traffic");
 });
 
@@ -345,19 +348,31 @@ test("a per-operator file URL stays on the API's origin and carries the build", 
 // to make the shared read fetch again.
 test("on a build without manufacturer data the reads say so instead of failing", async () => {
   const { makers, makersUnresolved, ...withoutMakers } = INDEX;
+  // A build from before the API carried makers, and one that carries them but
+  // resolved none yet (everything unresolved): both read as no manufacturer
+  // data, as they do on the page and in show-lorawan-traffic.
+  const noneResolved = {
+    ...withoutMakers,
+    makers: [],
+    makersUnresolved: { gateways1d: 3, gateways7d: 4, gateways30d: 5, packets1d: 16, packets7d: 115, packets30d: 911 },
+  };
   const realNow = Date.now;
-  Date.now = () => realNow() + 60_000;
-  served = withoutMakers;
+  let skew = 0;
+  Date.now = () => realNow() + skew;
   try {
-    const summary = read(await expose("get-lorawan-traffic-summary").execute({}));
-    assert.equal(summary.makers, null);
-    assert.match(summary.makersNote, /no manufacturer data yet/);
-    assert.equal(summary.ouis.length, 3);
-    const list = read(await expose("get-operator-hotspots").execute({ oui: 12 }));
-    assert.match(list.makersNote, /no manufacturer data yet/);
-    // The files are the ones cached for this build, so they still carry maker
-    // ids; with no maker rows to name them, every maker reads null.
-    assert.deepEqual(list.hotspots.map((h) => h.maker), [null, null, null]);
+    for (const build of [withoutMakers, noneResolved]) {
+      skew += 60_000;
+      served = build;
+      const summary = read(await expose("get-lorawan-traffic-summary").execute({}));
+      assert.equal(summary.makers, null);
+      assert.match(summary.makersNote, /no manufacturer data in this build yet/);
+      assert.equal(summary.ouis.length, 3);
+      const list = read(await expose("get-operator-hotspots").execute({ oui: 12 }));
+      assert.match(list.makersNote, /no manufacturer data in this build yet/);
+      // The files are the ones cached for this build, so they still carry maker
+      // ids; with no maker rows to name them, every maker reads null.
+      assert.deepEqual(list.hotspots.map((h) => h.maker), [null, null, null]);
+    }
   } finally {
     served = INDEX;
     Date.now = realNow;

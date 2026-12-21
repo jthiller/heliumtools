@@ -22,8 +22,10 @@ const MAKER_SCHEMA = { type: "integer", minimum: 0, maximum: 999999999 };
 const OUI_NOTE =
   "An OUI is the ID a LoRaWAN network operator registers on Helium: packets from its devices are routed to it and it pays for them in Data Credits. name is the operator's name from Helium's well-known list, or null when it isn't listed.";
 const MAKER_NOTE =
-  "A Hotspot's manufacturer is its maker on Helium: the company that issued it on chain, identified by the NFT collection its Hotspots are minted into. name is that collection's on-chain name (\"Data-only Hotspots\" for Hotspots issued without a maker), so a distributor that issued Hotspots under its own name is listed under that name; id is the API's number for the maker, the same in every build.";
-const NO_MAKERS = "This build of the traffic data has no manufacturer data yet.";
+  "A Hotspot's manufacturer is its maker on Helium: the company that issued it on chain, identified by the NFT collection its Hotspots are minted into. name is that collection's on-chain name (\"Data-only Hotspots\" for Hotspots issued without a maker, and \"Unnamed collection\" in the rare case the API has not read the name yet; the traffic data keeps each name as of its build), so a distributor that issued Hotspots under its own name is listed under that name; id is the API's number for the maker, the same in every build.";
+const NO_MAKERS = "There is no manufacturer data in this build yet.";
+const UNRESOLVED_NOTE =
+  "Hotspots with no resolved maker: not read yet, read and found no IoT info account or collection, or a Hotspot the API does not know";
 const COUNTING_NOTE =
   "Packets are uplinks delivered to an operator's route per Hotspot, as reported by the Helium Packet Router: join requests and copies dropped by multi-buy are not counted, and a device message delivered by several Hotspots counts at each.";
 
@@ -45,14 +47,16 @@ async function readRows(index, signal) {
 
 /**
  * The index's makers for one window, most Hotspots first (ties by id), with
- * what no maker holds, or null on a build without maker data. Read straight
- * from the index rather than from buildMakerRows: that returns null for a
- * build that lists makers but resolved none, which the page treats as "no
- * manufacturer view" and this read reports as it is (no rows, everything
- * unresolved).
+ * what no maker holds, or null when the build has no manufacturer data. A
+ * build that carries `makers: []` (the API resolved none yet) is null here
+ * too, not zero rows with everything unresolved: the page and
+ * show-lorawan-traffic both treat it as "no manufacturer view", and an agent
+ * told "here is the breakdown" by one tool and "this build has no
+ * manufacturer data" by the next, for the same build, has no way to tell which
+ * is true.
  */
 function makerSummary(index, win) {
-  if (!index.makers) return null;
+  if (!index.makers?.length) return null;
   const rows = index.makers
     .map((m) => ({ id: m.id, name: makerName(m), collection: m.collection, hotspots: m.hotspots[win], packets: m.packets[win] }))
     .sort((a, b) => b.hotspots - a.hotspots || a.id - b.id);
@@ -86,7 +90,7 @@ export function makeLorawanTrafficTools({ showTraffic }) {
       name: "get-lorawan-traffic-summary",
       title: "Get LoRaWAN traffic by operator and manufacturer",
       description:
-        `Network-wide Helium LoRaWAN (IoT) traffic for one time range: Hotspots that delivered packets and packets delivered, in total and per network operator (OUI), busiest first. Every operator that received packets in the last 30 days is listed. ${OUI_NOTE} makers is the same network broken down by Hotspot manufacturer, most Hotspots first: each Hotspot that delivered in the time range counts once under its maker, located or not, with its packets summed over every operator; makers.unresolved is the Hotspots whose maker the API has not read yet, so the rows plus unresolved add up to network. makers is null when the build has no manufacturer data. ${MAKER_NOTE} ${COUNTING_NOTE} Rebuilt once a day.`,
+        `Network-wide Helium LoRaWAN (IoT) traffic for one time range: Hotspots that delivered packets and packets delivered, in total and per network operator (OUI), busiest first. Every operator that received packets in the last 30 days is listed. ${OUI_NOTE} makers is the same network broken down by Hotspot manufacturer, most Hotspots first: each Hotspot that delivered in the time range counts once under its maker, located or not, with its packets summed over every operator; makers.unresolved is the ${UNRESOLVED_NOTE}, so the rows plus unresolved add up to network. makers is null (with makersNote) when there is no manufacturer data in the build yet: a build from before the API carried makers, or one where it has resolved none. ${MAKER_NOTE} ${COUNTING_NOTE} Rebuilt once a day.`,
       inputSchema: {
         type: "object",
         properties: { window: WINDOW_SCHEMA },
@@ -139,7 +143,7 @@ export function makeLorawanTrafficTools({ showTraffic }) {
             maxItems: 200,
             items: MAKER_SCHEMA,
             description:
-              "Maker ids of the manufacturers to show (get-lorawan-traffic-summary lists them); 0 is \"Unknown manufacturer\", the Hotspots whose maker the API has not read yet. Every other manufacturer is hidden. Omit for every manufacturer.",
+              `Maker ids of the manufacturers to show (get-lorawan-traffic-summary lists them); 0 is \"Unknown manufacturer\", the ${UNRESOLVED_NOTE}. Every other manufacturer is hidden. Omit for every manufacturer.`,
           },
           window: WINDOW_SCHEMA,
           min_packets: { type: "integer", minimum: 1, default: 1, description: "Show Hotspots that delivered at least this many packets to an operator in the time range." },
@@ -213,7 +217,7 @@ export function makeLorawanTrafficTools({ showTraffic }) {
       name: "get-operator-hotspots",
       title: "List the Hotspots delivering for an operator",
       description:
-        `The located Hotspots that delivered packets to one LoRaWAN network operator (by OUI) in a time range, busiest first: Hotspot key (address), name, coordinates of its asserted location, packets delivered, and its manufacturer (maker: { id, name }, null when the API has not read it yet or the build has no manufacturer data). Paged: use offset/limit and pagination.nextOffset. hotspotsInWindow also counts Hotspots with no asserted location, which this list cannot include. ${OUI_NOTE} ${COUNTING_NOTE}`,
+        `The located Hotspots that delivered packets to one LoRaWAN network operator (by OUI) in a time range, busiest first: Hotspot key (address), name, coordinates of its asserted location, packets delivered, and its manufacturer (maker: { id, name }, null for ${UNRESOLVED_NOTE}, or when there is no manufacturer data in the build yet). Paged: use offset/limit and pagination.nextOffset. hotspotsInWindow also counts Hotspots with no asserted location, which this list cannot include. ${OUI_NOTE} ${COUNTING_NOTE}`,
       inputSchema: {
         type: "object",
         properties: {
@@ -259,7 +263,7 @@ export function makeLorawanTrafficTools({ showTraffic }) {
             returned: page.length,
             nextOffset: offset + page.length < active.length ? offset + page.length : null,
           },
-          ...(index.makers ? null : { makersNote: NO_MAKERS }),
+          ...(index.makers?.length ? null : { makersNote: NO_MAKERS }),
         };
       },
     },

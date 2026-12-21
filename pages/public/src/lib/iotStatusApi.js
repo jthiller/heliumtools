@@ -341,8 +341,9 @@ async function requestNetworkTraffic({ signal } = {}) {
       ouis: (Array.isArray(data.files.ouis) ? data.files.ouis : []).filter((id) => listed.has(id)),
     },
     makers,
-    // Hotspots in the totals with no resolved maker (not read yet, or unknown
-    // to the API's inventory). Zeros when absent.
+    // Hotspots in the totals with no resolved maker (not read yet, read and
+    // found no IoT info account or collection, or unknown to the API's
+    // inventory). Zeros when absent.
     makersUnresolved: {
       hotspots: perWindow((w) => data.makersUnresolved?.[`gateways${w}`]),
       packets: perWindow((w) => data.makersUnresolved?.[`packets${w}`]),

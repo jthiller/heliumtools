@@ -54,10 +54,10 @@ const GATEWAY_FIELDS = [
   [
     "maker",
     "object or null",
-    "The Hotspot's maker: the company that issued it on chain, identified by the NFT collection it was minted into. Always present once the service carries makers (new in December 2026); read a missing key as null. null when the service has not resolved it yet, and on a transient read failure (that response is sent no-store).",
+    "The Hotspot's maker: the company that issued it on chain, identified by the NFT collection it was minted into. Always present once the service carries makers (new in December 2026); read a missing key as null. null when the Hotspot has no resolved maker: not read yet, or read and found no IoT info account or no (verified) collection. Also null on a transient read failure, and that response is sent no-store; a null with the normal caching is the real answer.",
   ],
   ["maker.id", "number", "The service's own number for the maker: the id the traffic index's makers[] and the GeoJSON's maker use. Append-only, never renumbered or reused."],
-  ["maker.name", "string or null", 'The collection\'s on-chain name, as it is ("DATAONLY" for data-only Hotspots, which are issued without a maker). null when the collection has no name.'],
+  ["maker.name", "string or null", 'The collection\'s on-chain name, as it is ("DATAONLY" for data-only Hotspots, which are issued without a maker). null only in the rare case the service has not read the collection\'s name yet.'],
   ["maker.collection", "string", "The collection's mint address (base58)."],
 ];
 
@@ -358,7 +358,7 @@ export const GROUPS = [
           "Load this first. It tells you which day the data runs through and which per-operator files exist.",
           "window.missingDays lists days that were not delivered. While it is not empty every total is a lower bound.",
           "files.ouis is the operators that have a file. An operator whose traffic all came through Hotspots with no location is in ouis[] but has no file.",
-          "makers[] and makersUnresolved break totals down by maker: every Hotspot with a delivered uplink in the window, located or not, counts once under its maker however many operators it delivered for, so the rows plus makersUnresolved equal totals in every window. Names are the collections' on-chain names, as of when the build was published.",
+          "makers[] and makersUnresolved break totals down by maker: every Hotspot with a delivered uplink in the window, located or not, counts once under its maker however many operators it delivered for, so the rows plus makersUnresolved equal totals in every window. Names are the collections' on-chain names as of when the build was published, so a name the service had not read yet stays null for that build's life and appears with the next one.",
           "Both maker keys are left out entirely by a build made before the service carried makers (new in December 2026), so do not require them. A build where no maker was resolved yet has makers: [] and everything in makersUnresolved.",
           '404 {"error":"not published"}, never cached, while no build is published.',
         ],
@@ -375,9 +375,13 @@ export const GROUPS = [
           [
             "makers[]",
             "array, optional",
-            "One row per maker, most gateways30d first, ties by id: id, name, collection, gateways1d / 7d / 30d and packets1d / 7d / 30d. id is the Hotspot object's maker.id.",
+            "One row per maker, most gateways30d first, ties by id: id, name, collection, gateways1d / 7d / 30d and packets1d / 7d / 30d. id, name and collection read as in the Hotspot object's maker block.",
           ],
-          ["makersUnresolved", "object, optional", "The same six counts for the Hotspots with no resolved maker. Present exactly when makers[] is."],
+          [
+            "makersUnresolved",
+            "object, optional",
+            "The same six counts for the Hotspots with no resolved maker: not read yet, read and found no IoT info account or collection, or a Hotspot the service does not know. Present exactly when makers[] is.",
+          ],
           ["files", "object", "gateways and oui are paths on this origin (put an OUI id in place of {oui}); ouis lists the ids that have a file."],
         ],
         visual: "trafficIndex",
@@ -390,8 +394,8 @@ export const GROUPS = [
         use: "One operator's Hotspots as GeoJSON points with their packet counts, for drawing your own map.",
         params: [{ name: "oui", in: "path", default: SAMPLE.oui, hint: "An id from files.ouis" }],
         notes: [
-          "Each point is a located Hotspot with address, packets1d, packets7d and packets30d, so one file serves a 1, 7 or 30 day selector, and maker when the service has resolved it.",
-          "/v1/iot/utilization/gateways.geojson is the whole network in one file (about 4 MB compressed, 15 MB of JSON): address, packets30d, ouiCount and ouis.",
+          "Each point is a located Hotspot with address, packets1d, packets7d and packets30d, so one file serves a 1, 7 or 30 day selector, and maker when the service has resolved it. The per-operator files are the only ones that carry maker.",
+          "/v1/iot/utilization/gateways.geojson is the whole network in one file (about 4 MB compressed, 15 MB of JSON): address, packets30d, ouiCount and ouis, and no maker.",
           "Coordinates are [lng, lat] from the asserted location. There are no names; join on address.",
           "Served gzip-compressed. Browsers and curl --compressed decode it; a raw HTTP client has to gunzip. ETags are honoured, so If-None-Match answers 304.",
           "404, never cached, for an operator with no file and while the layer is unpublished. Treat it as an empty collection.",
@@ -405,7 +409,7 @@ export const GROUPS = [
           [
             "properties.maker",
             "number, optional",
-            "The Hotspot's maker id, as in the index's makers[]. Left out when its maker is not resolved, and from every point of a build made before the service carried makers.",
+            "The Hotspot's maker id, as in the index's makers[]. Left out when its maker is not resolved, and from every point of a build made before the service carried makers: read a missing key as unresolved. Read an id the index does not list (a file from the build beside it) as unresolved too.",
           ],
         ],
         visual: "geojson",
