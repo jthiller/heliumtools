@@ -1,5 +1,6 @@
 // LoRaWAN Traffic Map (/lorawan-traffic): every IoT Hotspot that delivered
-// LoRaWAN packets, colored by the network operator (OUI) that received them.
+// LoRaWAN packets, colored by the network operator (OUI) that received them,
+// or by the Hotspot's manufacturer.
 // Docs: ./CLAUDE.md.
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -12,8 +13,22 @@ import { useWebMcpTools } from "../webmcp/useWebMcpTools.js";
 import { makeLorawanTrafficTools } from "./webmcpTools.js";
 import useTraffic from "./useTraffic.js";
 import MapCanvas from "./MapCanvas.jsx";
-import { boundsOf, buildScene, clampRange, countShown, groupHits, hitsNear, readUrlState, sceneSizes, shownHits, writeUrlState } from "./data.js";
-import { AboutData, FiltersPanel, LocationCard, LocationRows, OperatorPicker, Spinner, locationTitle } from "./panels.jsx";
+import {
+  UNKNOWN_MAKER,
+  boundsOf,
+  buildMakerScene,
+  buildScene,
+  clampRange,
+  countShown,
+  groupHits,
+  hitsNear,
+  readMakerUrlState,
+  readUrlState,
+  sceneSizes,
+  shownHits,
+  writeUrlState,
+} from "./data.js";
+import { AboutData, FiltersPanel, LocationCard, LocationRows, MakerPicker, OperatorPicker, Spinner, locationTitle } from "./panels.jsx";
 import "./lorawan-traffic.css";
 
 const FILL_ALPHA = 184; // 72%
@@ -23,13 +38,16 @@ export default function LorawanTrafficMap() {
   const isDark = useDarkMode();
   const isMobile = useMediaQuery("(max-width: 767px)");
   const traffic = useTraffic();
-  const { index, rows, layers } = traffic;
+  const { index, rows, layers, makerRows } = traffic;
 
   // Filters, seeded once from the URL and written back to it (below).
   const [seed] = useState(() => readUrlState(new URLSearchParams(window.location.search)));
   const [win, setWin] = useState(seed.win);
   const [storedRange, setStoredRange] = useState({ lo: seed.min ?? 1, hi: seed.max ?? 1, open: seed.max == null });
   const [picked, setPicked] = useState(seed.ouis ? new Set(seed.ouis) : null); // null = every OUI
+  const [makerSeed] = useState(() => readMakerUrlState(new URLSearchParams(window.location.search)));
+  const [by, setBy] = useState(makerSeed.by); // "operator" | "maker": what the map is colored by
+  const [pickedMakers, setPickedMakers] = useState(makerSeed.makers ? new Set(makerSeed.makers) : null); // null = every maker
 
   // The camera and the hover live in MapCanvas, so neither re-renders this page.
   const [selection, setSelection] = useState(null); // { lng, lat, hits } for a clicked spot
@@ -48,6 +66,36 @@ export default function LorawanTrafficMap() {
     () => new Set(picked === null ? allOuis : allOuis.filter((oui) => picked.has(oui))),
     [picked, allOuis],
   );
+  // A build without maker data has the operator view only, whatever the URL
+  // asked for; the URL is then rewritten without it.
+  const view = makerRows ? by : "operator";
+  const allMakers = useMemo(() => (makerRows ? makerRows.map((r) => r.id) : []), [makerRows]);
+  const enabledMakers = useMemo(
+    () => new Set(pickedMakers === null ? allMakers : allMakers.filter((id) => pickedMakers.has(id))),
+    [pickedMakers, allMakers],
+  );
+  // The maker filter ({ rows, on }), or null while it shows every maker. Null
+  // is what keeps the operator view's sizes, counts and framing on the exact
+  // path they took before makers existed.
+  const makerFilter = useMemo(
+    () => (makerRows && enabledMakers.size !== allMakers.length ? { rows: makerRows, on: enabledMakers } : null),
+    [makerRows, enabledMakers, allMakers],
+  );
+  // The counts also need the maker rows whenever the manufacturer picker shows
+  // its per-maker counts.
+  const countMakers = useMemo(
+    () => (view === "maker" ? makerFilter ?? { rows: makerRows, on: null } : makerFilter),
+    [view, makerFilter, makerRows],
+  );
+  // The tooltip's and the clicked spot's maker lookup: one per load, so the
+  // memo'd MapCanvas keeps its props between filter moves. An id no row lists
+  // reads as "Unknown manufacturer", as everywhere else.
+  const makerOf = useMemo(() => {
+    if (!makerRows) return null;
+    const byId = new Map(makerRows.map((r) => [r.id, r]));
+    const unknown = byId.get(UNKNOWN_MAKER);
+    return (x) => byId.get(x.maker) ?? unknown;
+  }, [makerRows]);
   const max = index ? Math.max(1, index.maxPackets[win]) : 1;
   const range = useMemo(() => clampRange(storedRange, max), [storedRange, max]);
   // The slider stays live while the map and the counts catch up.
@@ -55,8 +103,8 @@ export default function LorawanTrafficMap() {
 
   const scratch = useMemo(() => ({ seen: new Uint32Array(traffic.hotspotIds), epoch: 0 }), [traffic.hotspotIds]);
   const shown = useMemo(
-    () => countShown({ rows, layers, enabled, win, range: drawnRange, scratch }),
-    [rows, layers, enabled, win, drawnRange, scratch],
+    () => countShown({ rows, layers, enabled, win, range: drawnRange, scratch, makers: countMakers }),
+    [rows, layers, enabled, win, drawnRange, scratch, countMakers],
   );
 
   // ---- URL ----
@@ -64,21 +112,22 @@ export default function LorawanTrafficMap() {
   const { search } = useLocation();
   useEffect(() => {
     if (!index) return undefined;
-    const next = writeUrlState({ win, enabled, allOuis, range });
+    const next = writeUrlState({ win, enabled, allOuis, range, by: view, enabledMakers: makerRows ? enabledMakers : null, allMakers });
     if (next === search.replace(/^\?/, "")) return undefined;
     // Debounced: a slider drag would otherwise rewrite the URL on every step,
     // and browsers throttle history updates.
     const timer = setTimeout(() => navigate({ search: next ? `?${next}` : "" }, { replace: true }), 400);
     return () => clearTimeout(timer);
-  }, [index, win, enabled, allOuis, range, search, navigate]);
+  }, [index, win, enabled, allOuis, range, view, makerRows, enabledMakers, allMakers, search, navigate]);
 
   // ---- camera ----
+  // Frames the given operators' dots whose maker is on: what the filters show.
   const fitTo = useCallback(
     (ouis) => {
-      const bounds = boundsOf(layers, ouis.length ? ouis : allOuis);
+      const bounds = boundsOf(layers, ouis.length ? ouis : allOuis, makerFilter);
       if (bounds) mapRef.current?.fitBounds(bounds);
     },
-    [layers, allOuis],
+    [layers, allOuis, makerFilter],
   );
   const fitRef = useRef(fitTo);
   fitRef.current = fitTo;
@@ -104,6 +153,17 @@ export default function LorawanTrafficMap() {
     [allOuis],
   );
   const setMany = useCallback((want) => setPicked(new Set(rows.filter(want).map((r) => r.oui))), [rows]);
+  const toggleMaker = useCallback(
+    (id, on) =>
+      setPickedMakers((prev) => {
+        const next = new Set(prev === null ? allMakers : prev);
+        if (on) next.add(id);
+        else next.delete(id);
+        return next;
+      }),
+    [allMakers],
+  );
+  const setManyMakers = useCallback((want) => setPickedMakers(new Set((makerRows ?? []).filter(want).map((r) => r.id))), [makerRows]);
 
   // ---- the map's dots ----
   const drawOrder = useMemo(
@@ -111,20 +171,27 @@ export default function LorawanTrafficMap() {
     () => [...rows].sort((a, b) => b.hotspots["30d"] - a.hotspots["30d"] || a.oui - b.oui),
     [rows],
   );
-  // Every loaded dot as flat arrays (rebuilt as files arrive), and each dot's
+  // Every loaded dot as flat arrays (rebuilt as files arrive, and when the
+  // view switches: the manufacturer view draws maker by maker), and each dot's
   // size under the filters (rebuilt when a filter moves). MapCanvas draws them
   // and hit-tests hovers against them; clicks are hit-tested here.
-  const scene = useMemo(() => buildScene(drawOrder, layers, FILL_ALPHA), [drawOrder, layers]);
-  const sizes = useMemo(() => sceneSizes(scene, { enabled, win, range: drawnRange }), [scene, enabled, win, drawnRange]);
+  const scene = useMemo(
+    () => (view === "maker" ? buildMakerScene(makerRows, drawOrder, layers, FILL_ALPHA) : buildScene(drawOrder, layers, FILL_ALPHA)),
+    [view, makerRows, drawOrder, layers],
+  );
+  const sizes = useMemo(
+    () => sceneSizes(scene, { enabled, win, range: drawnRange, makers: makerFilter }),
+    [scene, enabled, win, drawnRange, makerFilter],
+  );
 
   // A clicked spot keeps the dots that were under the click, and lists the ones
   // the map still shows: change the window, the range or the operators and the
   // list follows. With none left there is no card and no ring.
   const group = useMemo(() => {
     if (!selection) return null;
-    const hits = shownHits(selection.hits, { enabled, win, range: drawnRange });
+    const hits = shownHits(selection.hits, { enabled, win, range: drawnRange, makers: makerFilter });
     return hits.length ? groupHits(hits, win) : null;
-  }, [selection, enabled, win, drawnRange]);
+  }, [selection, enabled, win, drawnRange, makerFilter]);
   // A reload replaces every point, so what was clicked is gone.
   useEffect(() => {
     setSelection(null);
@@ -218,6 +285,7 @@ export default function LorawanTrafficMap() {
   const filters = index && (
     <FiltersPanel
       index={index}
+      view={view}
       win={win}
       onWin={setWin}
       range={range}
@@ -230,20 +298,34 @@ export default function LorawanTrafficMap() {
     />
   );
 
+  // Both filters always apply; the one the picker isn't listing is said under it.
+  const viewSwitch = { view, onView: setBy, makersAvailable: !!makerRows };
+  const pickerProps = (listClassName) => ({ traffic, shown, win, onFit: () => fitTo([...enabled]), viewSwitch, listClassName });
   const picker = (listClassName) =>
     index && (
       <>
-        <OperatorPicker
-          traffic={traffic}
-          shown={shown}
-          enabled={enabled}
-          win={win}
-          onToggle={toggleOui}
-          onSetMany={setMany}
-          onFit={() => fitTo([...enabled])}
-          listClassName={listClassName}
-        />
-        <AboutData index={index} namesLoaded={traffic.namesLoaded} />
+        {view === "maker" ? (
+          <MakerPicker
+            {...pickerProps(listClassName)}
+            enabled={enabledMakers}
+            onToggle={toggleMaker}
+            onSetMany={setManyMakers}
+            alsoFiltered={
+              enabled.size !== allOuis.length ? { on: enabled.size, of: allOuis.length, noun: "operators", onReset: () => setPicked(null) } : null
+            }
+          />
+        ) : (
+          <OperatorPicker
+            {...pickerProps(listClassName)}
+            enabled={enabled}
+            onToggle={toggleOui}
+            onSetMany={setMany}
+            alsoFiltered={
+              makerFilter ? { on: enabledMakers.size, of: allMakers.length, noun: "manufacturers", onReset: () => setPickedMakers(null) } : null
+            }
+          />
+        )}
+        <AboutData index={index} namesLoaded={traffic.namesLoaded} makersAvailable={!!makerRows} />
       </>
     );
 
@@ -270,6 +352,8 @@ export default function LorawanTrafficMap() {
           sizes={sizes}
           ring={group ? selection : null}
           win={win}
+          view={view}
+          makerOf={makerOf}
           isDark={isDark}
           isMobile={isMobile}
           onPick={handlePick}
@@ -295,7 +379,7 @@ export default function LorawanTrafficMap() {
           // between would leave the card's max-height unresolved and a long list
           // would run off the map.
           <div className="pointer-events-none absolute bottom-16 right-4 top-4 z-10 hidden w-[360px] flex-col md:flex">
-            <LocationCard group={group} rowsByOui={rowsByOui} win={win} onClose={() => setSelection(null)} />
+            <LocationCard group={group} rowsByOui={rowsByOui} makerOf={makerOf} view={view} win={win} onClose={() => setSelection(null)} />
           </div>
         )}
 
@@ -330,7 +414,7 @@ export default function LorawanTrafficMap() {
                   </span>
                 </div>
                 <div className="min-h-0 flex-1 overflow-y-auto border-t border-border-muted">
-                  <LocationRows group={group} rowsByOui={rowsByOui} />
+                  <LocationRows group={group} rowsByOui={rowsByOui} makerOf={makerOf} view={view} />
                 </div>
               </div>
             )}
