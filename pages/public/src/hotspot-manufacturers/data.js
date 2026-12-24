@@ -119,11 +119,12 @@ export function slotMask(rows, picks) {
 
 /**
  * The picks with the accents lent to them: { picks, accents: Map key -> accent
- * index }. Only members of the group picked one by one get an accent. A key
- * keeps its accent until it is dropped; a new one takes the lowest free, in pick
+ * index }. Only members of the group picked one by one get an accent, and a key
+ * keeps what it got until it is dropped. A new one takes the lowest free, in pick
  * order, or in list order when there is no `prev` (the page's first load). With
- * none free it has no entry and stays gray. `accents` stays the same object
- * while nothing in it changes, so it can key a memo.
+ * none free it has no entry and is gray, and stays gray when one is freed later:
+ * dropping one manufacturer never recolors another. `accents` stays the same
+ * object while nothing in it changes, so it can key a memo.
  */
 export function nextPicked(prev, picks, rows, accentCount = ACCENTS.length) {
   const slotOf = new Map(rows.filter((r) => r.group === "other").map((r) => [r.key, r.slot]));
@@ -133,7 +134,7 @@ export function nextPicked(prev, picks, rows, accentCount = ACCENTS.length) {
   const accents = new Map(wanting.filter((k) => held.has(k)).map((k) => [k, held.get(k)]));
   const taken = new Set(accents.values());
   for (const key of wanting) {
-    if (accents.has(key)) continue;
+    if (accents.has(key) || prev?.picks.includes(key)) continue;
     let i = 0;
     while (taken.has(i)) i++;
     if (i >= accentCount) break;
@@ -575,15 +576,32 @@ export function spotCells(scene, indices, max = MAX_SPOT_CELLS) {
 /** The res-12 cell a dot's coordinate stands for. */
 export const cellAt = ({ lng, lat }) => latLngToCell(lat, lng, 12);
 
-/** A click that touched dots: { indices, cells, lng, lat }, centered on the place when there is only one. */
-export function spotAt(scene, indices, { camera, size, x, y }) {
-  const cells = spotCells(scene, indices);
-  if (cells?.length === 1) return { indices, cells, ...cells[0] };
-  const [lng, lat] = unprojectAt(camera, size, x, y);
-  return { indices, cells, lng: wrapLng(lng), lat };
+/** Every dot at these places, shown or not, as ascending indices. */
+export function indicesAt(scene, cells) {
+  const at = scene.position.value;
+  const found = [];
+  for (let i = 0; i < scene.length; i++) {
+    if (cells.some(({ lng, lat }) => at[i * 2] === lng && at[i * 2 + 1] === lat)) found.push(i);
+  }
+  return Uint32Array.from(found);
 }
 
-/** How many of a spot's dots the filters and picks still show: { total, bySlot }. */
+/**
+ * A click that touched dots: { indices, cells, lng, lat }, centered on the place
+ * when there is only one. With `cells`, `indices` is every dot at those places,
+ * hidden ones included: the spot's names are listed by place under whatever
+ * filters are set later, and its count has to follow the same set. Without, there
+ * is no list, and `indices` is the dots the click touched.
+ */
+export function spotAt(scene, indices, { camera, size, x, y }) {
+  const cells = spotCells(scene, indices);
+  const all = cells ? indicesAt(scene, cells) : indices;
+  if (cells?.length === 1) return { indices: all, cells, ...cells[0] };
+  const [lng, lat] = unprojectAt(camera, size, x, y);
+  return { indices: all, cells, lng: wrapLng(lng), lat };
+}
+
+/** How many of a spot's dots the filters and picks show: { total, bySlot }. */
 export function spotSummary(scene, indices, slotOn, flagOn, rowCount) {
   const bySlot = new Uint32Array(rowCount);
   let total = 0;
@@ -656,7 +674,7 @@ export function spotNote(cells, traffic) {
 // ?makers=2,17,other&type=full&traffic=delivered&scope=view&at=51.5074,-0.1278,9.5
 // Every parameter is optional; what is missing or malformed is the default.
 
-/** Parse the URL's filters: { picks, type, traffic, scope, camera }, camera null without a valid `at`. Fit the picks to the index next (fitPicks). */
+/** Parse the URL's filters: { picks, type, traffic, scope, camera }, camera null without a valid `at`. Fit the picks to the index (fitPicks) and the camera to the map (fitCamera) next. */
 export function readUrlState(params) {
   const one = (name, allowed) => (allowed.includes(params.get(name)) ? params.get(name) : allowed[0]);
   const picks = [];
@@ -668,11 +686,16 @@ export function readUrlState(params) {
   return { picks, type: one("type", TYPES), traffic: one("traffic", TRAFFICS), scope: one("scope", SCOPES), camera: readCamera(params.get("at")) };
 }
 
+/**
+ * A place on Earth and a zoom, or null. How far out, in or toward a pole the map
+ * goes is fitCamera's to say, and depends on the window: a second limit here
+ * once dropped cameras the page itself had written.
+ */
 function readCamera(at) {
   const parts = (at || "").split(",");
   if (parts.length !== 3 || !parts.every((p) => /^-?\d{1,3}(\.\d{1,8})?$/.test(p))) return null;
   const [latitude, longitude, zoom] = parts.map(Number);
-  if (Math.abs(latitude) > 85 || Math.abs(longitude) > 180 || zoom < 0.5 || zoom > 20) return null;
+  if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180 || zoom < 0) return null;
   return { longitude, latitude, zoom };
 }
 

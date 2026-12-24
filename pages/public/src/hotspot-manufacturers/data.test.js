@@ -327,6 +327,22 @@ test("accents stay put, reuse the lowest free and run out into gray", () => {
   assert.deepEqual(map(nextPicked(p, ["other", 0], rows, 2)), {}, "neither the group nor Unknown is lent one");
 });
 
+test("dropping a manufacturer recolors no other, not even one that had to go without", () => {
+  const four = rows.filter((r) => r.group === "other").map((r) => r.key);
+  const [first, second, third] = four;
+  let p = { picks: [], accents: new Map() };
+  for (const key of [first, second, third]) p = nextPicked(p, togglePick(p.picks, key, rows), rows, 2);
+  assert.deepEqual([...p.accents], [[first, 0], [second, 1]]);
+  p = nextPicked(p, togglePick(p.picks, first, rows), rows, 2);
+  assert.deepEqual(p.picks, [second, third]);
+  assert.deepEqual([...p.accents], [[second, 1]], "the freed accent goes to nobody");
+  p = nextPicked(p, togglePick(p.picks, four[3], rows), rows, 2);
+  assert.deepEqual([...p.accents], [[second, 1], [four[3], 0]], "until someone new is picked");
+  p = nextPicked(p, togglePick(p.picks, four[3], rows), rows, 2);
+  for (let i = 0; i < 2; i++) p = nextPicked(p, togglePick(p.picks, third, rows), rows, 2);
+  assert.deepEqual([...p.accents], [[second, 1], [third, 0]], "or the gray one is dropped and picked again");
+});
+
 test("on load accents go out in list order, later in pick order", () => {
   const others = rows.filter((r) => r.group === "other").map((r) => r.key);
   const backwards = [...others].reverse();
@@ -634,6 +650,34 @@ test("a spot's summary follows picks and filters", () => {
   assert.equal(count([5], { type: "full", traffic: "any" }).total, 0);
 });
 
+test("a spot's count and its named list agree however the filters move after the click", () => {
+  const [lng, lat] = [scene.position.value[londonIndices()[0] * 2], scene.position.value[londonIndices()[0] * 2 + 1]];
+  const query = { camera: { longitude: lng, latitude: lat, zoom: 16 }, size: SIZE, x: SIZE.width / 2, y: SIZE.height / 2 };
+  const states = [];
+  for (const picks of [[], [2], [2, 1], [5]]) {
+    for (const type of ["all", "full", "data-only"]) for (const traffic of ["any", "delivered", "none"]) states.push({ picks, filters: { type, traffic } });
+  }
+  let opened = 0;
+  for (const at of states) {
+    const shown = sceneShown(scene, slotMask(rows, at.picks), flagMask(at.filters));
+    const hits = hitsUnder([drawable(scene, null, shown)], query).get(scene.id);
+    if (!hits) continue;
+    opened++;
+    const spot = spotAt(scene, hits, query);
+    const cells = recordsAt(scene, spot.cells).map((list) => joinCell(list, live(LONDON), slotOf));
+    for (const { picks, filters } of states) {
+      const on = slotMask(rows, picks);
+      const summary = spotSummary(scene, spot.indices, on, flagMask(filters), rows.length);
+      const names = spotRows(cells, on, filters, slotOf);
+      const what = JSON.stringify([at, { picks, filters }]);
+      assert.equal(summary.total, names.length, what);
+      for (const r of rows) assert.equal(summary.bySlot[r.slot], names.filter((n) => n.slot === r.slot).length, what);
+    }
+    assert.equal(spotSummary(scene, spot.indices, slotMask(rows, at.picks), flagMask(at.filters), rows.length).total, hits.length, "as clicked");
+  }
+  assert.equal(opened, 22, "every state that shows a Hotspot there opens the spot");
+});
+
 test("the file's records and the live rows are joined by order", () => {
   const cells = spotCells(scene, londonIndices());
   assert.equal(cells.length, 1);
@@ -707,10 +751,32 @@ test("URL: malformed values fall back, each on its own", () => {
   assert.deepEqual(parse("makers=2,x,-1,0,65536,123456,2,1.5,,other&type=huge&traffic=&scope=world").picks, [2, "other"]);
   assert.deepEqual({ ...parse("type=huge&traffic=yes&scope=world") }, DEFAULTS);
   assert.equal(parse(`makers=${Array.from({ length: 70 }, (_, i) => i + 1)}`).picks.length, MAX_PICKS);
-  for (const bad of ["1,2", "1,2,3,4", "86,0,3", "0,181,3", "0,0,0.4", "0,0,21", "a,0,3", "1e1,0,3", "0,0,", "0, 0,3", "+1,0,3", "0,0,.5", "0,0,1.123456789"]) {
+  for (const bad of ["1,2", "1,2,3,4", "91,0,3", "0,181,3", "0,0,-1", "a,0,3", "1e1,0,3", "0,0,", "0, 0,3", "+1,0,3", "0,0,.5", "0,0,1.123456789"]) {
     assert.equal(readUrlState(new URLSearchParams({ at: bad })).camera, null, bad);
   }
   assert.deepEqual(parse("at=-85,180,0.5").camera, { latitude: -85, longitude: 180, zoom: 0.5 });
+});
+
+test("URL: every camera the map can be at is read back as itself", () => {
+  for (const height of [300, 540, 600, 700, 900, 1400]) {
+    const size = { width: 1280, height };
+    for (const latitude of [-90, 0, 90]) {
+      for (const longitude of [-180, 10, 180]) {
+        for (const zoom of [0, 0.4, 14, 99]) {
+          const camera = fitCamera({ longitude, latitude, zoom }, size);
+          const read = parse(writeUrlState({ camera })).camera;
+          assert.ok(read, JSON.stringify([height, camera]));
+          const again = fitCamera(read, size);
+          close(again.zoom, camera.zoom, 0.005 + 1e-9);
+          close(again.longitude, camera.longitude, 1e-4);
+          // Four decimals, or where the rounded zoom moves the farthest latitude: a few pixels.
+          const px = Math.abs(projectAt(camera, size, 0, again.latitude)[1] - height / 2);
+          assert.ok(Math.abs(again.latitude - camera.latitude) <= 1e-4 || px < 6, `${JSON.stringify([height, camera, again])} ${px}`);
+        }
+      }
+    }
+  }
+  assert.equal(fitCamera(parse("at=0,0,40").camera, SIZE).zoom, MAX_ZOOM);
 });
 
 // ---- formatting ----
