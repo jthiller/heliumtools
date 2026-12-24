@@ -276,7 +276,7 @@ export function sceneColors(scene, rgba) {
   const bySlot = new Uint32Array(Uint8Array.from(rgba.flat()).buffer);
   const packed = new Uint32Array(scene.length);
   for (let i = 0; i < scene.length; i++) packed[i] = bySlot[scene.slot[i]];
-  return { value: new Uint8Array(packed.buffer), size: 4 };
+  return { value: new Uint8Array(packed.buffer), size: 4, normalized: true };
 }
 
 /**
