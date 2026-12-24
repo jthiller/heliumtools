@@ -17,15 +17,15 @@ Most people don't know what an OUI is, so the page leads with **operator** and n
 ## Files
 
 - `LorawanTrafficMap.jsx`: the page. State (time range, packet range, operators shown, clicked spot), the scene and dot sizes it hands the map, click handling, URL sync, the desktop sidebar and the phone sheet.
-- `MapCanvas.jsx`: the map itself (basemap, the dot layer, the selection ring, the hover tooltip). It owns the camera and the hover, and exposes `fitBounds` through its ref. See "Rendering cost" below before changing it.
-- `panels.jsx`: presentational pieces. `FiltersPanel` (the title, and under it the time range, the packet range as a two-handle log slider with exact bounds, and the shown totals; it folds to a two-line summary), `OperatorPicker`, `AboutData`, `LocationCard` / `LocationRows`, `MapTooltip`.
+- `MapCanvas.jsx`: the map itself (basemap, the dot layer, the selection ring, the hover tooltip, the zoom buttons). It owns the camera and the hover, and exposes `fitBounds` through its ref. See "Rendering cost" below before changing it.
+- `panels.jsx`: presentational pieces. `FiltersPanel` (the title, and under it the time range, the packet range as a two-handle log slider with exact bounds, and the shown totals; it folds to a two-line summary), `OperatorPicker`, `AboutData`, `LocationCard` / `LocationRows`, `MapTooltip`, `ZoomControl`.
 - `useTraffic.js`: loads everything (below) and exposes `{ status, index, rows, layers, loaded, total, hotspotIds, failed, namesLoaded, reload }`.
-- `data.js`: the pure view model, with no DOM, fetch, React or map library, so it runs under `npm test`: operator rows and palette, range math, dot radius, shown counts, the drawn scene and its dot sizes, hover and click hit-testing, URL state, date formatting.
+- `data.js`: the pure view model, with no DOM, fetch, React or map library, so it runs under `npm test`: operator rows and palette, range math, dot radius, shown counts, the drawn scene and its dot sizes, hover and click hit-testing, the zoom buttons' step, URL state, date formatting.
 - `webmcpTools.js`: the page's agent tools.
 - `lorawan-traffic.css`: only the two-handle slider (thumb pseudo-elements can't be styled from Tailwind classes).
 - `../lib/iotStatusApi.js`: the api-iot client. This page's reads are `fetchNetworkTraffic`, `fetchOuiTraffic`, `ouiTrafficUrl`, `normalizeTrafficPoints` at the end of the file.
 - `../lib/wellKnownOuis.js`: operator names (`fetchWellKnownOuiNames`, `labelOuis`), shared with the Wallet Dashboard.
-- Tests: `data.test.js`, `webmcpTools.test.js`.
+- Tests: `data.test.js`, `webmcpTools.test.js`, and a headless check of the zoom buttons on a built site, `scripts/tool-previews/check-lorawan-traffic.mjs` (its header has the commands; it needs the network).
 
 ## Data
 
@@ -61,6 +61,14 @@ Semantics, which the notes and tool descriptions must keep saying:
 - Each listed Hotspot links to World Explorer and to `/hotspot-map?keys=<key>` for its on-chain details. Names come from `angry-purple-tiger`, the same hash World Explorer uses.
 - The page frames the data once when the last layer lands, unless the user already moved the map; "Fit map" frames the operators that are on. `fitTo` hands the bounds to `MapCanvas`'s `fitBounds`, which pads for the sidebar (desktop) or the sheet (phones).
 
+### Zoom buttons
+
+- They are the page's own (`ZoomControl`), not MapLibre's `NavigationControl`. deck.gl owns the camera and its canvas container lies over MapLibre's controls, so that control never got a click, and would have moved only the basemap if it had. Don't put it back.
+- A click is one level about the map's center over 200 ms, or at once under reduced motion. `zoomBy` in `MapCanvas.jsx` remembers the camera it is heading for (`zoomGoal`), so quick clicks add up instead of each starting from a half-finished frame. Any other move (a drag, the wheel, a pinch, a key, "Fit map") forgets it, so the next click starts from where the map is.
+- `zoomCamera` in `data.js` stops at the ends deck.gl's controller gives every gesture (zoom 20; the world filling the map's height), and moves the center off a pole when zooming out. A camera past those edges would part the dots from the basemap.
+- A click counts as the user's own move (`onUserMove`), so the framing on load doesn't override it.
+- `/hotspot-manufacturers` carries the same small control (`zoomBy` in its `MapCanvas.jsx`, `ZoomControl` in its `panels.jsx`), with that page's own camera limits. The two are copies for now; hoist them to a shared place when a third map needs one. As of December 2026 three do: `NavigationControl` is dead for the same reason in Hotspot Map, the Wallet Dashboard's fleet map and Multi-Gateway's map window.
+
 ### Rendering cost
 
 The whole network in view (world zoom, about 156,000 dots) is the expensive case, and four things keep it smooth. Measured in dev on an M4 at 2x pixel density, before and after (November 2026): a panned frame at world zoom went from 24 ms (p50) and 95 ms (p90) to 8.3 and 9.1, the same as with every dot switched off. The picture is the same: a pixel diff of the capture against the old renderer differs by a mean of 0.04 of 255 levels, on dot edges only.
@@ -78,9 +86,9 @@ What is left at world zoom is the blended fill itself. Shrinking dots at low zoo
 
 ## Layout
 
-- Desktop: a floating sidebar on the left (filters and totals, then the operator picker with the notes), a clicked spot's card on the right, zoom control bottom right.
+- Desktop: a floating sidebar on the left (filters and totals, then the operator picker with the notes), a clicked spot's card on the right, zoom buttons bottom right, side by side in the strip between that card and the basemap's credits so a long card never covers them.
 - The filters card folds ("Hide filters" / "Show filters" beside the title, owner's request): once the filters are set, the operator list is where people work, and folding hands it the card's height (5 rows to 12 at 1440x900). Folded, the card keeps the title and two lines: the filters in words ("7d, Nov 3 to Nov 9. At least 1,000 packets.") and the shown totals, which still change as operators are switched. It starts open on every load and the state is not saved; the phone sheet shares it.
-- Phones (< 768px): one bottom sheet. Collapsed it shows the shown count; expanded, the filters and picker; with a spot clicked, that spot's Hotspots with a "Filters" back button.
+- Phones (< 768px): the zoom buttons at the top left, 44 px each, and one bottom sheet. Collapsed it shows the shown count; expanded, the filters and picker; with a spot clicked, that spot's Hotspots with a "Filters" back button.
 - The operator list's scroller is absolutely positioned inside a box that has a floor (three rows on desktop, a fixed 256px in the sheet), so the rows never add to the picker's own height. The picker card has no `overflow-hidden` and no fixed minimum: its minimum is the picker plus the notes, so opening "About this data" in a short window makes the card taller and the sidebar scroll. Don't put `min-h-0` or `overflow-hidden` back on the card or the picker: the notes then take the list's height, the list collapses, and the buttons spill over the notes.
 - Boxes use `shadow-soft`, not borders (root rule).
 
@@ -96,7 +104,7 @@ The two reads use the page's client and caches, so nothing the map already loade
 
 ## Landing preview
 
-The `/` card (`pages/public/src/pages/landing/previews/lorawan-traffic.js`, the last card of Hotspot Operators, jade step 2) is two prints from this page: the anchor is the Europe swarm, every operator's dots over the labelled basemap with the sidebar cropped out (`map-europe.png`); laid over its top is a dpr-3 macro of three operator rows from `OperatorPicker` (switch, color dot, name or OUI number, shown / all Hotspots, packets; `operators.png`), whose dots are the map's legend. `scripts/tool-previews/capture/lorawan-traffic.mjs` loads `/lorawan-traffic` with no wallet and no mocks, waits for every operator's file, sets the camera through deck's own `onViewStateChange`, and clicks and hovers nothing, so no single Hotspot's name or key is in a shot; operator names are the ones published in Helium's well-known list. Figures are live and change daily. Re-capture and re-bake when a change touches the dots' look (palette, radius, stroke, opacity), the basemap style, the operator row (`OperatorRow`: checkbox, swatch, name and OUI lines, counts), or anything the script finds: the "LoRaWAN traffic by operator" heading, the "Showing N of N operators" line, the "Loading operators" text, the row labels with their checkboxes, the `deckgl-overlay` canvas (the script reaches the deck instance and its `onViewStateChange` through that canvas's React fiber). A change to how the dots are drawn that leaves the picture the same needs no re-bake: run the capture against production and against the branch (`BASE=`, `OUT_DIR=`) and diff the two. See `pages/public/src/pages/landing/CLAUDE.md`.
+The `/` card (`pages/public/src/pages/landing/previews/lorawan-traffic.js`, the last card of Hotspot Operators, jade step 2) is two prints from this page: the anchor is the Europe swarm, every operator's dots over the labelled basemap with the sidebar cropped out (`map-europe.png`); laid over its top is a dpr-3 macro of three operator rows from `OperatorPicker` (switch, color dot, name or OUI number, shown / all Hotspots, packets; `operators.png`), whose dots are the map's legend. `scripts/tool-previews/capture/lorawan-traffic.mjs` loads `/lorawan-traffic` with no wallet and no mocks, waits for every operator's file, sets the camera through deck's own `onViewStateChange`, and clicks and hovers nothing, so no single Hotspot's name or key is in a shot; operator names are the ones published in Helium's well-known list. Figures are live and change daily. Re-capture and re-bake when a change touches the dots' look (palette, radius, stroke, opacity), the basemap style, the operator row (`OperatorRow`: checkbox, swatch, name and OUI lines, counts), or anything the script finds: the "LoRaWAN traffic by operator" heading, the "Showing N of N operators" line, the "Loading operators" text, the row labels with their checkboxes, the `deckgl-overlay` canvas (the script reaches the deck instance and its `onViewStateChange` through that canvas's React fiber). The zoom buttons are outside both crops. A change to how the dots are drawn that leaves the picture the same needs no re-bake: run the capture against production and against the branch (`BASE=`, `OUT_DIR=`) and diff the two. See `pages/public/src/pages/landing/CLAUDE.md`.
 
 It sits in Hotspot Operators rather than Network Operators because of the palette: any third Network Operators card touches both the teal and the cyan card at some width, and no hue keeps 30° from both inside that section's arc.
 

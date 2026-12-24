@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  MAX_ZOOM,
   PALETTE,
   SLIDER_MAX,
   assignHotspotIds,
@@ -24,6 +25,7 @@ import {
   thresholdToSlider,
   topDotAt,
   writeUrlState,
+  zoomCamera,
 } from "./data.js";
 
 const w = (d1, d7, d30) => ({ "1d": d1, "7d": d7, "30d": d30 });
@@ -279,4 +281,33 @@ test("URL filters round-trip and fall back to defaults", () => {
 test("a window reads as one day or a span, in UTC", () => {
   assert.equal(fmtWindow({ start: "2026-11-09", end: "2026-11-09" }), "Nov 9");
   assert.equal(fmtWindow({ start: "2026-10-11", end: "2026-11-09" }), "Oct 11 to Nov 9");
+});
+
+test("a zoom button moves one level about the same center, and clicks add up", () => {
+  const from = { longitude: 8, latitude: 48, zoom: 5.25 };
+  assert.deepEqual(zoomCamera(from, 1, 860), { ...from, zoom: 6.25 });
+  assert.deepEqual(zoomCamera(from, -1, 860), { ...from, zoom: 4.25 });
+  let at = from;
+  for (let i = 0; i < 4; i++) at = zoomCamera(at, 1, 860);
+  assert.deepEqual(at, { ...from, zoom: 9.25 });
+});
+
+test("the zoom buttons stop at the map's ends, and clicks past one are not saved up", () => {
+  const near = zoomCamera({ longitude: 8, latitude: 48, zoom: MAX_ZOOM - 0.5 }, 1, 860);
+  assert.equal(near.zoom, MAX_ZOOM);
+  assert.equal(zoomCamera(zoomCamera(near, 1, 860), -1, 860).zoom, MAX_ZOOM - 1);
+  // Out: the world still fills the map's height, and never below zoom 0.
+  assert.equal(zoomCamera({ longitude: 8, latitude: 0, zoom: 1.2 }, -1, 1024).zoom, 1);
+  assert.equal(zoomCamera({ longitude: 8, latitude: 0, zoom: 0.4 }, -1, 300).zoom, 0);
+});
+
+test("zooming out near a pole keeps the map inside the world, as deck.gl's controller does", () => {
+  const height = 860;
+  const top = (c) => (0.5 - Math.asinh(Math.tan((c.latitude * Math.PI) / 180)) / (2 * Math.PI)) * 512 * 2 ** c.zoom - height / 2;
+  const out = zoomCamera({ longitude: 8, latitude: 78, zoom: 3 }, -1, height);
+  assert.equal(out.zoom, 2);
+  assert.ok(out.latitude < 78);
+  assert.ok(Math.abs(top(out)) < 1e-6);
+  assert.equal(zoomCamera({ longitude: 8, latitude: -78, zoom: 3 }, -1, height).latitude, -out.latitude);
+  assert.ok(Math.abs(zoomCamera({ longitude: 8, latitude: 78, zoom: 1 }, -3, height).latitude) < 1e-9);
 });
