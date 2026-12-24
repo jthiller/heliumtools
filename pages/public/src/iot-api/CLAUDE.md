@@ -15,7 +15,7 @@ The page's point is that a reader sees what an endpoint returns before reading a
 
 - `reference.js`: the whole reference as plain data (no React). `GROUPS` holds every endpoint: path, parameters with sample defaults, notes, what its error statuses mean (`answers`), response fields and which renderer draws it. Also `BASICS`, `VOCABULARY`, `CADENCE`, `STATUS_CODES`, `buildPath`, `defaultValues`. The page and the agent tools both read it, so they cannot describe two APIs. The host is `lib/iotStatusApi.js`'s constant, re-exported.
 - `IotApiDocs.jsx`: the page. `Playground` (parameter inputs, Run, the request line, status / time / size / cache headers, the renderer, the trimmed JSON), `EndpointSection`, `AreaExample` (the worked example), the side nav, the live strip at the top.
-- `visuals.jsx`: one renderer per endpoint, registered in `VISUALS` by the `visual` key in `reference.js`.
+- `visuals.jsx`: one renderer per endpoint, registered in `VISUALS` by the `visual` key in `reference.js`. `makersMap` (`/v1/iot/makers/map`) draws the index only: the dots are in a binary file, which `callApi` reads as null, so the reference describes its layout in the notes and links to `/hotspot-manufacturers`, whose client (`decodeMakersMap` in `lib/iotStatusApi.js`) is the working decoder. A change to that format changes both.
 - `SampleMap.jsx`: the MapLibre map every renderer uses (below), and `useInView`.
 - `area.js`: the "active Hotspots in a bounding box" scan, CSV export and presets. Pure (the fetcher is injected), tested in `area.test.js`.
 - `client.js`: `callApi` (a raw GET that returns status, timing, headers and parsed body), `fetchHexHotspots` (with retries), `trimForDisplay`. Tested in `client.test.js` against a stubbed `fetch`.
