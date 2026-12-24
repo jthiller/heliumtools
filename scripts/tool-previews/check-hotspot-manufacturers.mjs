@@ -7,7 +7,7 @@
 //   node fixtures/makers-map.mjs --out <fixture>
 //   DIST=<dist> FIXTURE=<fixture> node check-hotspot-manufacturers.mjs [part...]
 //
-// Parts: desktop, spots, states, tools, phone, perf (all by default). Exits 1 on any
+// Parts: desktop, folds, spots, states, tools, phone, perf (all by default). Exits 1 on any
 // failure and writes screenshots to out/hotspot-manufacturers/: look at them, in
 // both themes, since most of what can go wrong here is visible and not counted.
 // HEADED=1 shows the browser, which is also how to try the page by hand before the
@@ -27,7 +27,7 @@ import { ACCENTS, COLORED_MAKERS, FADED, OTHER } from '../../pages/public/src/ho
 
 const { DIST, FIXTURE } = process.env;
 if (!DIST || !FIXTURE) throw new Error('set DIST (a vite build) and FIXTURE (the output of fixtures/makers-map.mjs)');
-const PARTS = ['desktop', 'spots', 'states', 'tools', 'phone', 'perf'];
+const PARTS = ['desktop', 'folds', 'spots', 'states', 'tools', 'phone', 'perf'];
 const asked = process.argv.slice(2);
 if (asked.some((p) => !PARTS.includes(p))) throw new Error(`parts are ${PARTS.join(', ')}`);
 const wants = (part) => !asked.length || asked.includes(part);
@@ -529,6 +529,95 @@ await run(
       await pageDone(still, 'reduced motion');
     }
 
+    // ================================================================ manufacturers with several collections
+    // Named here by the index's own names, not by the page's table.
+    if (wants('folds')) {
+      const PAIRS = [['RAKwireless', 'CalChip Connect'], ['Helium Inc', 'Migrated Helium Hotspot']];
+      const listed = (name) => index.makers.find((m) => m.name === name);
+      for (const [own, other] of PAIRS) if (!listed(own) || !listed(other)) throw new Error(`the fixture lists no ${own} or no ${other}: make it again`);
+      const sum = ([own, other]) => listed(own).located + listed(other).located;
+      const colored = COLORED_MAKERS.filter((c) => index.makers.some((m) => m.collection === c.collection)).length;
+      const lone = [...cells.values()].filter((l) => l.length === 1).map(([i]) => i);
+      // A lone Hotspot of each folded-in collection, with nothing within a click of it at zoom 18.
+      const apart = PAIRS.map(([, other]) => {
+        const near = (i, j) => Math.abs(dots.lng[i] - dots.lng[j]) < 40 && Math.abs(dots.lat[i] - dots.lat[j]) < 40;
+        return lone.find((i) => {
+          if (dots.maker[i] !== listed(other).id) return false;
+          for (let j = 0; j < dots.length; j++) if (j !== i && near(i, j)) return false;
+          return true;
+        });
+      });
+      for (const i of apart) recordsOf.set(cellAt({ lng: lngOf(i), lat: latOf(i) }), [i]);
+
+      for (const phone of [false, true]) {
+        for (const theme of THEMES) {
+          const where = `${phone ? 'phone' : 'desktop'}-${theme}`;
+          console.log(`\nfolded collections, ${where}`);
+          const T = (what) => `${where}: ${what}`;
+          const page = await open({ theme, phone });
+          if (phone) await page.getByRole('button', { name: COPY.sheet.expand }).tap();
+          const total = index.makers.length - PAIRS.length;
+          same(T('the group counts manufacturers, not collections'), (await page.locator('[data-maker="other"]').innerText()).split('\n')[0], COPY.others(total - colored));
+          await page.getByRole('button', { name: COPY.showOthers }).click();
+          same(T('one row per manufacturer'), await page.locator('[data-maker]:not([data-maker="other"]):not([data-maker="0"])').count(), total);
+          for (const pair of PAIRS) {
+            const [own, other] = pair;
+            const row = page.locator(`[data-maker="${listed(own).id}"]`);
+            same(T(`the ${own} row names ${other} and counts both`), (await row.getAttribute('aria-label')).split(/, (?=\D*\d+\.?\d*%)/)[0], `${own} with ${other}, ${sum(pair).toLocaleString('en-US')} Hotspots`);
+            same(T(`${other} has no row`), await page.locator(`[data-maker="${listed(other).id}"]`).count(), 0);
+            await row.scrollIntoViewIfNeeded();
+            same(T(`${own} is not cut short`), await row.evaluate((el, name) => { const span = [...el.querySelectorAll('span')].find((s) => !s.children.length && s.textContent === name); return span.scrollWidth <= span.clientWidth; }, own), true);
+            await shot(page, `folds-${where}-${own === 'Helium Inc' ? 'helium' : 'rak'}`);
+          }
+          await page.getByRole('searchbox', { name: COPY.search }).fill('calchip');
+          same(T('a search for a collection finds its manufacturer'), await page.locator('[data-maker]').evaluateAll((els) => els.map((el) => el.dataset.maker)), [String(listed('RAKwireless').id)]);
+          await page.getByRole('searchbox', { name: COPY.search }).fill('');
+          await page.getByText(COPY.about, { exact: true }).click();
+          const notes = page.getByRole('list', { name: COPY.about });
+          const text = await notes.innerText();
+          check(T('the notes say what each includes'), PAIRS.every((p) => text.includes(`${p[0]} includes the ${p[1]} collection: ${listed(p[1]).located.toLocaleString('en-US')} of its ${sum(p).toLocaleString('en-US')} Hotspots on the map.`)));
+          same(T('and call only CalChip Connect a distributor'), text.match(/[^.]* was a distributor[^.]*\./g)?.map((s) => s.trim()), ['CalChip Connect was a distributor of RAKwireless Hotspots.']);
+          await notes.locator('li', { hasText: 'RAKwireless includes' }).scrollIntoViewIfNeeded();
+          await shot(page, `folds-${where}-notes`);
+          await page.getByRole('button', { name: new RegExp(`^${COPY.helpTrigger.replace('?', '\\?')}`) }).focus();
+          await page.getByRole('tooltip').waitFor();
+          same(T('the help says it too'), await page.getByRole('tooltip').innerText(), COPY.help);
+          await sleep(200);
+          await shot(page, `folds-${where}-help`);
+          await pageDone(page, where);
+
+          // An old link, or an agent's, that names a folded-in collection.
+          const linked = await open({ theme, phone, search: `?makers=${listed('CalChip Connect').id}` });
+          await sleep(500);
+          same(T('a link to CalChip Connect shows RAKwireless'), (await layers(linked))[1].shown, sum(PAIRS[0]));
+          same(T('in its own color'), (await layers(linked))[1].colors, [COLORED_MAKERS.find((c) => c.collection === listed('RAKwireless').collection)[theme]]);
+          same(T('and the address names the row'), new URL(linked.url()).search, `?makers=${listed('RAKwireless').id}`);
+          await shot(linked, `folds-${where}-link`);
+          if (phone) {
+            await pageDone(linked, `${where} link`);
+            continue;
+          }
+          // A hover, then a click, on a Hotspot of each folded-in collection.
+          await linked.getByRole('button', { name: COPY.showAll, exact: true }).click();
+          const box = await mapBox(linked);
+          const center = [box.x + box.width / 2, box.y + box.height / 2];
+          for (const [n, [own, other]] of PAIRS.entries()) {
+            const i = apart[n];
+            await setView(linked, { longitude: lngOf(i), latitude: latOf(i), zoom: 18 });
+            await linked.mouse.move(center[0] + 60, center[1] + 60);
+            await linked.mouse.move(...center);
+            await linked.locator(TOOLTIP).waitFor();
+            same(T(`hovering one of ${other} names ${own}`), await linked.locator(TOOLTIP).innerText(), own);
+            await linked.mouse.click(...center);
+            const line = linked.locator('[data-spot]').getByText(`${own} (${other} collection)`, { exact: true });
+            check(T(`and clicked, its card names both`), await line.waitFor({ timeout: 5000 }).then(() => true, () => false));
+            await shot(linked, `folds-${where}-spot-${n}`);
+          }
+          await pageDone(linked, `${where} link`);
+        }
+      }
+    }
+
     // ================================================================ spots
     if (wants('spots')) {
       const lists = [...cells.values()];
@@ -782,6 +871,10 @@ await run(
       let inside = 0;
       for (let i = 0; i < dots.length; i++) inside += lngOf(i) >= w && lngOf(i) <= e && latOf(i) >= s && latOf(i) <= n ? 1 : 0;
       same('an area count equals a recount', (await call('count-manufacturers-in-area', { area: [w, s, e, n] })).hotspots, inside);
+      const [rak, calchip] = ['RAKwireless', 'CalChip Connect'].map((name) => index.makers.find((m) => m.name === name));
+      const folded = await call('show-hotspot-manufacturers', { manufacturers: [calchip.id] });
+      same('a folded-in id is its manufacturer', folded.manufacturers.map((m) => [m.id, m.hotspots]), [[rak.id, rak.located + calchip.located]]);
+      same('whose collections the summary lists', summary.manufacturers.find((m) => m.id === rak.id).collections.map((c) => [c.id, c.onChainName, c.located]), [rak, calchip].map((m) => [m.id, m.name, m.located]));
       check('a bad id is an error', /no manufacturer with id 65000/.test((await call('show-hotspot-manufacturers', { manufacturers: [65000] })).error ?? ''));
       same('the tools fetched nothing again', page.served.requests.length, 2);
       await pageDone(page, 'tools');

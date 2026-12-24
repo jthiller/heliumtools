@@ -5,6 +5,7 @@ import { decodeMakersMap } from "../lib/iotStatusApi.js";
 import * as theme from "./theme.js";
 import {
   CLICK_PAD,
+  FOLDS,
   MAX_PICKS,
   MAX_ZOOM,
   areaOfBounds,
@@ -41,6 +42,7 @@ import {
   sceneColors,
   sceneShown,
   searchRows,
+  showPlan,
   slotHex,
   slotLookup,
   slotMask,
@@ -60,7 +62,7 @@ import {
   visibleArea,
   writeUrlState,
 } from "./data.js";
-import { MAKERS, SHARED_CELL_RECORDS, encodeMakersMap, makeBuild } from "./fixture.js";
+import { HOTSPOTS, MAKERS, SHARED_CELL_RECORDS, encodeMakersMap, makeBuild } from "./fixture.js";
 
 const { index, bytes, hexRows } = makeBuild();
 const records = decodeMakersMap(bytes);
@@ -87,7 +89,7 @@ const close = (a, b, eps, what) => assert.ok(Math.abs(a - b) <= eps, `${what ?? 
 
 test("rows: the colored manufacturers, the others, then Unknown, each most dots first", () => {
   const groups = rows.map((r) => r.group).join(" ");
-  assert.match(groups, /^(colored ){8}(other ){4}unknown$/);
+  assert.match(groups, /^(colored ){7}(other ){5}unknown$/);
   assert.deepEqual(rows.map((r) => r.slot), rows.map((_, i) => i));
   for (const g of ["colored", "other"]) {
     const list = rows.filter((r) => r.group === g);
@@ -113,11 +115,136 @@ test("rows: names, search and an id the index does not list", () => {
   assert.equal(unnamed[0].name, "Unnamed collection");
   assert.deepEqual(searchRows(rows, " dataONLY ").map((r) => r.name), ["Data-only"]);
   assert.deepEqual(searchRows(rows, "data-").map((r) => r.name), ["Data-only"]);
-  assert.deepEqual(searchRows(rows, "ne").map((r) => r.name).sort(), ["CalChip Connect", "Nebra Ltd"]);
+  assert.deepEqual(searchRows(rows, "ne").map((r) => r.name).sort(), ["Nebra Ltd", "RAKwireless"], "CalChip Connect's name finds the row it is in");
   assert.equal(searchRows(rows, "  "), rows);
   assert.deepEqual(searchRows(rows, "zzz"), []);
   for (const r of rows) assert.equal(slotOf[r.id], r.slot);
   assert.equal(rows[slotOf[40000]].name, "Unknown");
+});
+
+// ---- manufacturers with several collections ----
+
+const RAK = "FC2daoG1bnBPHGBypxPLb8hU8dtQdx7cYYsU9RR4eYmf";
+const CALCHIP = "8ckXtbcXATAwk5kz4aMBaxWreyHZ26pHtLkNhzE9NPMz";
+const MNTD = { id: 40, collection: "mntd-collection", name: "MNTD." };
+const maker = (id) => index.makers.find((m) => m.id === id);
+/** The same build with an MNTD collection of two Hotspots, or with some collections gone. */
+const withMntd = () => makeBuild({ makers: [...MAKERS, MNTD], hotspots: [...HOTSPOTS, ...[0, 1].map((i) => ({ address: `mntd${i}`, lat: 10 + i, lng: 10, maker: 40, dataOnly: i === 1, delivered: true }))] }).index;
+const without = (...ids) => ({ ...index, makers: index.makers.filter((m) => !ids.includes(m.id)) });
+
+test("folds: the table names each collection once, with the manufacturer's own first", () => {
+  const all = FOLDS.flatMap((f) => f.collections.map((c) => c.collection));
+  assert.equal(new Set(all).size, all.length);
+  for (const { name, collections } of FOLDS) {
+    assert.equal(collections[0].name, name);
+    for (const c of collections) assert.equal(MAKERS.find((m) => m.collection === c.collection).name, c.name);
+  }
+});
+
+test("folds: a row's counts are the sums of its collections, and it carries them", () => {
+  for (const [name, own, other] of [["RAKwireless", 4, 3], ["Helium Inc", 17, 20]]) {
+    const r = row(name);
+    assert.deepEqual([r.id, r.key, r.chainName, r.collection], [own, own, name, maker(own).collection]);
+    for (const key of ["active", "located", "dataOnly", "withTraffic"]) assert.equal(r[key], maker(own)[key] + maker(other)[key], `${name} ${key}`);
+    assert.deepEqual(r.members.map((m) => [m.id, m.chainName, m.collection, m.active, m.located, m.dataOnly, m.withTraffic]), [own, other].map((id) => {
+      const m = maker(id);
+      return [id, m.name, m.collection, m.active, m.located, m.dataOnly, m.withTraffic];
+    }));
+    assert.deepEqual(r.foldedIn.map((m) => m.id), [other]);
+  }
+  for (const gone of ["CalChip Connect", "Migrated Helium Hotspot"]) assert.equal(row(gone), undefined);
+  assert.deepEqual([row("RAKwireless").group, row("Helium Inc").group], ["colored", "other"]);
+  assert.ok(rows.filter((r) => !["RAKwireless", "Helium Inc"].includes(r.name)).every((r) => r.foldedIn.length === 0));
+  assert.equal(rows.reduce((n, r) => n + r.located, 0), index.totals.located, "nothing is counted twice or lost");
+});
+
+test("folds: without traffic data a folded row has none either", () => {
+  const quiet = buildRows(makeBuild({ traffic: null }).index);
+  assert.ok(quiet.every((r) => r.withTraffic === null));
+  assert.equal(quiet.find((r) => r.name === "RAKwireless").located, row("RAKwireless").located);
+});
+
+test("folds: the row stands under its own name and color whichever of its collections is listed", () => {
+  const one = buildRows(without(4));
+  const r = one.find((x) => x.name === "RAKwireless");
+  assert.deepEqual([r.id, r.key, r.chainName, r.collection, r.located], [3, 3, "CalChip Connect", CALCHIP, maker(3).located]);
+  assert.equal(r.group, "colored");
+  assert.equal(slotHex(one, new Map(), false)[r.slot], theme.COLORED_MAKERS.find((m) => m.collection === RAK).light);
+  assert.deepEqual(r.foldedIn.map((m) => m.id), [3]);
+  assert.equal(slotLookup(one)[3], r.slot);
+  const alone = buildRows(without(3)).find((x) => x.name === "RAKwireless");
+  assert.deepEqual([alone.id, alone.located, alone.foldedIn], [4, maker(4).located, []]);
+  assert.equal(buildRows(without(3, 4)).some((x) => x.name === "RAKwireless"), false);
+});
+
+test("folds: a collection named MNTD is RAKwireless, by name because its address isn't known", () => {
+  const rowOf = (name) => buildRows({ ...index, makers: [...index.makers, { ...MNTD, name, active: 3, located: 2, dataOnly: 0, withTraffic: 1 }] }).find((r) => r.members.some((m) => m.id === 40));
+  for (const name of ["MNTD", "mntd", "MNTD.", " Mntd ", "MNTD Goldspot"]) {
+    const r = rowOf(name);
+    assert.deepEqual([r.name, r.id, r.located, r.foldedIn.map((m) => m.name)], ["RAKwireless", 4, row("RAKwireless").located + 2, ["CalChip Connect", name]], name);
+  }
+  for (const name of ["Mountaineer", "MNTDX", "The MNTD", null]) assert.notEqual(rowOf(name).name, "RAKwireless", String(name));
+  const only = buildRows({ ...without(3, 4), makers: [...without(3, 4).makers, { ...MNTD, active: 1, located: 1, dataOnly: 0, withTraffic: 0 }] });
+  assert.deepEqual(only.filter((r) => r.name === "RAKwireless").map((r) => [r.id, r.group]), [[40, "colored"]]);
+});
+
+test("folds: a search finds the row by any of its collections' names", () => {
+  const mntd = buildRows(withMntd());
+  const find = (q) => searchRows(mntd, q).map((r) => r.name);
+  assert.deepEqual([find("calchip"), find("rak"), find("MNTD"), find("migrated")], [["RAKwireless"], ["RAKwireless"], ["RAKwireless"], ["Helium Inc"]]);
+});
+
+test("folds: a collection whose name hasn't been read is called what the table calls it", () => {
+  const r = buildRows({ ...index, makers: index.makers.map((m) => ({ ...m, name: null })) }).find((x) => x.name === "RAKwireless");
+  assert.deepEqual(r.members.map((m) => [m.chainName, m.name]), [[null, "RAKwireless"], [null, "CalChip Connect"]]);
+});
+
+test("folds: every collection's id leads to the row's slot, and only the draw order knows them apart", () => {
+  for (const r of rows) for (const m of r.members) assert.equal(slotOf[m.id], r.slot);
+  assert.equal(slotOf[3], slotOf[4]);
+  assert.equal(slotOf[20], slotOf[17]);
+  // The order as it was with every collection a row of its own: CalChip Connect
+  // had a color then, so it was in the same layer as it is now.
+  const colored = new Set([1, 2, 3, 4, 6, 7, 11, 13]);
+  const layer = (id) => (id === 0 ? 0 : colored.has(id) ? 2 : 1);
+  const before = Array.from({ length: records.length }, (_, i) => [layer(records.maker[i]), dotHash(records.lng[i], records.lat[i], records.maker[i]) >>> 2, i])
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2])
+    .map(([, , i]) => i);
+  assert.deepEqual([...scene.source], before);
+});
+
+test("folds: picks and links take any collection's id and settle on the row's", () => {
+  assert.deepEqual(fitPicks([3], rows), [4]);
+  assert.deepEqual(fitPicks([3, 2, 4], rows), [4, 2], "two collections of one row are one pick");
+  assert.deepEqual(fitPicks([20, "other", 3], rows), ["other", 4]);
+  assert.deepEqual(fitPicks([40], rows), []);
+  assert.equal(writeUrlState({ picks: fitPicks(readUrlState(new URLSearchParams("makers=3,20,2")).picks, rows) }), "makers=4,17,2");
+  const p = nextPicked(null, fitPicks([20], rows), rows);
+  assert.deepEqual([...p.accents], [[17, 0]]);
+});
+
+test("folds: an agent may ask for any collection, and only an unlisted id is missing", () => {
+  const ask = (manufacturers) => showPlan({ index, rows, scene }, { manufacturers, type: "all", traffic: "any", scope: "network" }, { ...SIZE, left: 412, bottom: 0 });
+  const plan = ask([3]);
+  assert.deepEqual(plan.picks, [4]);
+  assert.equal(sumSlots(plan.counts.bySlot, plan.slotOn), row("RAKwireless").located);
+  assert.deepEqual(ask([20, 17]).picks, [17]);
+  assert.throws(() => ask([3, 999]), /no manufacturer with id 999 has/);
+});
+
+test("folds: a cell with a Hotspot of each collection joins exactly, and each keeps its own", () => {
+  for (const [ids, delivered] of [[[3, 4], [true, false]], [[20, 17], [true, false]]]) {
+    const h3 = Object.keys(hexRows).find((h) => hexRows[h].some((g) => g.maker?.id === ids[0]) && hexRows[h].length === 2);
+    const all = Uint32Array.from({ length: scene.length }, (_, i) => i).filter((i) => cellAt({ lng: scene.position.value[i * 2], lat: scene.position.value[i * 2 + 1] }) === h3);
+    const [list] = recordsAt(scene, spotCells(scene, all), all);
+    const joined = joinCell(list, live(h3).reverse(), slotOf);
+    assert.equal(joined.exact, true);
+    assert.deepEqual(joined.rows.map((r) => [r.makerId, r.delivered]), ids.map((id, i) => [id, delivered[i]]));
+    const named = spotRows([joined], slotMask(rows, fitPicks([ids[0]], rows)), { type: "all", traffic: "any" }, slotOf);
+    assert.equal(named.length, 2);
+    assert.deepEqual(named.map((h) => rows[h.slot].foldedIn.some((m) => m.id === h.makerId)).sort(), [false, true]);
+    assert.equal(spotSummary(scene, all, ALL, ANY, rows.length).bySlot[slotOf[ids[0]]], 2);
+  }
 });
 
 // ---- colors ----
@@ -133,12 +260,15 @@ test("colors go by collection, not by order or count", () => {
 
 const HEXES = [...theme.COLORED_MAKERS, theme.OTHER, theme.UNKNOWN, ...theme.ACCENTS, theme.FADED];
 
-test("theme: eight distinct collections that exist, and a hex everywhere", () => {
-  assert.equal(new Set(theme.COLORED_MAKERS.map((m) => m.collection)).size, 8);
+test("theme: seven distinct collections that exist, and a hex everywhere", () => {
+  assert.equal(new Set(theme.COLORED_MAKERS.map((m) => m.collection)).size, 7);
   const names = theme.COLORED_MAKERS.map((m) => MAKERS.find((x) => x.collection === m.collection)?.name);
-  assert.deepEqual(names, ["Bobcat", "SenseCAP", "CalChip Connect", "RAKwireless", "Nebra Ltd", "Browan/MerryIoT", "Heltec Automation", "PantherX"]);
+  assert.deepEqual(names, ["Bobcat", "SenseCAP", "RAKwireless", "Nebra Ltd", "Browan/MerryIoT", "Heltec Automation", "PantherX"]);
   assert.equal(theme.ACCENTS.length, 4);
   for (const c of HEXES) for (const t of ["light", "dark"]) assert.match(c[t], /^#[0-9a-f]{6}$/);
+  for (const { collections } of FOLDS) {
+    for (const { collection } of collections.slice(1)) assert.ok(!theme.COLORED_MAKERS.some((m) => m.collection === collection), "a folded collection has its row's color");
+  }
   assert.deepEqual(hexToRgb("#0a10ff"), [10, 16, 255]);
 });
 
@@ -171,7 +301,7 @@ const apart = (a, b, sight) => 100 * Math.hypot(...seen(a, sight).map((v, i) => 
 // Land and water of the basemaps MapCanvas.jsx draws: positron and dark-matter.
 const BASEMAP = { light: { land: "#fafaf8", water: "#d4dadc" }, dark: { land: "#0e0e0e", water: "#2c353c" } };
 
-test("theme: the eight, the other gray and the accents stand out 3:1 from both basemaps", () => {
+test("theme: the seven, the other gray and the accents stand out 3:1 from both basemaps", () => {
   for (const t of ["light", "dark"]) {
     for (const c of [...theme.COLORED_MAKERS, theme.OTHER, ...theme.ACCENTS]) {
       for (const [where, ground] of Object.entries(BASEMAP[t])) {
@@ -186,7 +316,7 @@ test("theme: the eight, the other gray and the accents stand out 3:1 from both b
   }
 });
 
-test("theme: no two of the eight come closer than the floor in any kind of vision", () => {
+test("theme: no two of the seven come closer than the floor in any kind of vision", () => {
   for (const [t, floor] of [["light", 7], ["dark", 9]]) {
     theme.COLORED_MAKERS.forEach((a, i) => {
       for (const b of theme.COLORED_MAKERS.slice(i + 1)) {
@@ -305,7 +435,7 @@ test("the slot mask follows the picks", () => {
   const on = (picks) => rows.filter((r) => slotMask(rows, picks)[r.slot]).map((r) => r.key);
   assert.deepEqual(on([]), rows.map((r) => r.key));
   assert.deepEqual(on([2]), [2]);
-  assert.deepEqual(on(["other"]).sort(), [18, 35, 5, 9]);
+  assert.deepEqual(on(["other"]).sort(), [17, 18, 35, 5, 9]);
   assert.deepEqual(on([0, 13]), [13, 0]);
 });
 
@@ -344,7 +474,7 @@ test("dropping a manufacturer recolors no other, not even one that had to go wit
 });
 
 test("on load accents go out in list order, later in pick order", () => {
-  const others = rows.filter((r) => r.group === "other").map((r) => r.key);
+  const others = rows.filter((r) => r.group === "other").map((r) => r.key).slice(0, 4);
   const backwards = [...others].reverse();
   const onLoad = nextPicked(null, backwards, rows);
   assert.deepEqual(onLoad.picks, backwards);

@@ -8,7 +8,8 @@ const MANUFACTURER_CAP = 100;
 
 const MEANING = "connected to a Helium packet router during that UTC day; not a live status";
 const MANUFACTURER_NOTE =
-  "A manufacturer is the on-chain collection a Hotspot was issued into: the company that built it, a distributor or a program. Collections are never merged, so related companies can be separate. name is the page's name for it and onChainName the chain's (null when the service has not read it yet).";
+  "A manufacturer comes from the on-chain collection a Hotspot was issued into. Some collections are counted with the manufacturer behind them: CalChip Connect (a distributor of RAKwireless Hotspots), and any collection named MNTD, with RAKwireless; Migrated Helium Hotspot with Helium Inc. No other collections are counted together, so related companies can be separate; each has its own name, which can be a company, a distributor or a program. name is the page's name for the manufacturer; id, onChainName and collection are its own collection's (onChainName is null when the service has not read it yet).";
+const COLLECTIONS_NOTE = "A manufacturer that counts more than its own collection has collections: every one in it, with its own id and counts.";
 const ACTIVE_NOTE = "Active means the Hotspot connected to a Helium packet router during connectedOn, the most recent reported UTC day; it is not a live status. Updated daily.";
 const TRAFFIC_NOTE = "Delivered means at least one packet reached a network operator in trafficWindow; none means no packet did.";
 
@@ -45,6 +46,12 @@ const head = (index) => ({ connectedOn: index.day, meaning: MEANING, trafficWind
 /** A manufacturer as every tool names it. `id` is null for Unknown, the Hotspots with no manufacturer on record. */
 const named = (row) => ({ id: row.id || null, name: row.name, onChainName: row.chainName, collection: row.collection });
 
+/** The collections in a row, for one that includes more than the manufacturer's own. */
+const collections = (row) =>
+  row.foldedIn.length > 0 && {
+    collections: row.members.map(({ id, chainName, collection, active, located }) => ({ id, onChainName: chainName, collection, active, located })),
+  };
+
 const unpublished = () => new Error("no manufacturer map is published yet; try again later");
 
 /**
@@ -59,7 +66,7 @@ export function makeManufacturerTools({ showManufacturers }) {
     {
       name: "get-hotspot-manufacturers",
       title: "Get active Hotspots by manufacturer",
-      description: `Active Helium IoT (LoRaWAN) Hotspots per manufacturer across the whole network, most active first. Per manufacturer: active (every active Hotspot), and of those located (it has a usable asserted location, so it is a dot on the map); dataOnly and withTraffic count among the located ones (withTraffic is null while trafficWindow is null). totals: located + nullIsland (asserted at 0,0) + unlocated = known, and noRecord is the active Hotspots with no matching on-chain record. unresolved is the known Hotspots with no manufacturer on record, shown as Unknown on the page. ${MANUFACTURER_NOTE} ${ACTIVE_NOTE} The ids are what show-hotspot-manufacturers takes.`,
+      description: `Active Helium IoT (LoRaWAN) Hotspots per manufacturer across the whole network, most active first. Per manufacturer: active (every active Hotspot), and of those located (it has a usable asserted location, so it is a dot on the map); dataOnly and withTraffic count among the located ones (withTraffic is null while trafficWindow is null). totals: located + nullIsland (asserted at 0,0) + unlocated = known, and noRecord is the active Hotspots with no matching on-chain record. unresolved is the known Hotspots with no manufacturer on record, shown as Unknown on the page. ${MANUFACTURER_NOTE} ${COLLECTIONS_NOTE} ${ACTIVE_NOTE} The ids are what show-hotspot-manufacturers takes.`,
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true },
       async execute(_input, { signal } = {}) {
@@ -68,7 +75,7 @@ export function makeManufacturerTools({ showManufacturers }) {
         const manufacturers = buildRows(index)
           .filter((r) => r.group !== "unknown")
           .sort((a, b) => b.active - a.active || a.id - b.id)
-          .map((r) => ({ ...named(r), active: r.active, located: r.located, dataOnly: r.dataOnly, withTraffic: r.withTraffic }));
+          .map((r) => ({ ...named(r), active: r.active, located: r.located, dataOnly: r.dataOnly, withTraffic: r.withTraffic, ...collections(r) }));
         return capListField(
           { ...head(index), totals: index.totals, manufacturerCount: manufacturers.length, manufacturers, unresolved: index.unresolved },
           "manufacturers",
@@ -89,7 +96,7 @@ export function makeManufacturerTools({ showManufacturers }) {
             minItems: 1,
             maxItems: 50,
             items: { type: "integer", minimum: 1, maximum: 65535 },
-            description: "Manufacturer ids to show in color (get-hotspot-manufacturers lists them). Omit for everyone.",
+            description: "Manufacturer ids to show in color (get-hotspot-manufacturers lists them). The id of any collection counted in a manufacturer shows all of it. Omit for everyone.",
           },
           others: {
             type: "boolean",

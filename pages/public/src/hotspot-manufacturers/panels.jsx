@@ -276,18 +276,24 @@ function ShareBar({ rows, counts, colors, picks, isDark }) {
 const ROW = "flex h-10 w-full items-start gap-2.5 px-4 pt-[6px] text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40 max-md:h-11 max-md:pt-2 [&>span:first-child]:mt-0.5";
 const LINE = "relative border-b border-border-muted last:border-b-0";
 
-/** One row. `count` null means not known yet, `networkCount` null the network scope. The columns and the height are the same either way. */
-function Row({ rowKey, name, note, color, count, total, networkCount, networkTotal, picked, faded, indent, control, onToggle }) {
+/**
+ * One row. `detail` is small text right after the name, which gives way to the
+ * name when the row is too narrow for both; `note` is the group's, which doesn't.
+ * `count` null means not known yet, `networkCount` null the network scope. The
+ * columns and the height are the same either way.
+ */
+function Row({ rowKey, name, detail, note, color, count, total, networkCount, networkTotal, picked, faded, indent, control, onToggle }) {
   const inView = networkCount !== null;
   const own = count === null ? "" : fmtShare(count, total);
   const network = inView ? fmtShare(networkCount, networkTotal) : null;
+  const fullName = detail ? `${name} ${detail}` : name;
   return (
     <button
       type="button"
       data-maker={rowKey}
       aria-pressed={picked}
-      aria-label={COPY.row({ name: `${name}${note ?? ""}`, count, share: own, networkShare: network })}
-      title={name}
+      aria-label={COPY.row({ name: `${fullName}${note ?? ""}`, count, share: own, networkShare: network })}
+      title={fullName}
       onClick={() => onToggle(rowKey)}
       className={`${ROW} ${indent ? "!pl-[38px]" : ""} ${picked ? "bg-accent-surface" : "hover:bg-surface-inset"}`}
     >
@@ -295,10 +301,11 @@ function Row({ rowKey, name, note, color, count, total, networkCount, networkTot
       <span className="min-w-0 flex-1">
         <span className={`flex h-4 items-center ${control ? "pr-3.5" : ""}`}>
           <span
-            className={`truncate font-semibold leading-4 ${note ? "text-xs" : "text-[13px]"} ${faded || count === 0 ? "text-content-secondary" : "text-content"}`}
+            className={`${detail ? "shrink-0 whitespace-nowrap" : "truncate"} font-semibold leading-4 ${note ? "text-xs" : "text-[13px]"} ${faded || count === 0 ? "text-content-secondary" : "text-content"}`}
           >
             {name}
           </span>
+          {detail && <span className="ml-1.5 min-w-0 truncate text-[10.5px] leading-4 text-content-secondary">{detail}</span>}
           {note && <span className="shrink-0 whitespace-nowrap text-[10.5px] leading-4 text-content-secondary">{note}</span>}
           {picked && <CheckIcon className="ml-1 h-3.5 w-3.5 shrink-0 text-accent-text" strokeWidth={2.5} aria-hidden="true" />}
         </span>
@@ -377,6 +384,7 @@ export function ManufacturerPanel({
         {...line}
         rowKey={row.key}
         name={row.name}
+        detail={row.foldedIn.length ? COPY.foldedIn(row.foldedIn.map((m) => m.name)) : null}
         color={colors[row.slot]}
         count={counts ? counts.bySlot[row.slot] : null}
         networkCount={inView && networkCounts ? networkCounts.bySlot[row.slot] : null}
@@ -517,13 +525,13 @@ export function ManufacturerPanel({
 
 // ---- notes ----
 
-export function AboutData({ index }) {
+export function AboutData({ index, rows }) {
   const { before, link, after } = COPY.source;
   return (
     <details className="px-4 pb-3 text-xs text-content-secondary">
       <summary className={`cursor-pointer select-none rounded font-medium hover:text-content ${FOCUS}`}>{COPY.about}</summary>
       <ul tabIndex={0} aria-label={COPY.about} className={`mt-2 max-h-48 list-disc space-y-1.5 overflow-y-auto pl-4 leading-snug max-md:max-h-none ${FOCUS}`}>
-        {COPY.aboutNotes(index).map((note) => (
+        {COPY.aboutNotes(index, rows).map((note) => (
           <li key={note}>{note}</li>
         ))}
         <li>
@@ -576,7 +584,7 @@ function SpotRow({ hotspot, row, color }) {
       </div>
       <p className="mt-0.5 flex items-center gap-1.5 text-xs text-content">
         <Swatch color={color} className="h-2.5 w-2.5" />
-        {row.name}
+        {COPY.spotManufacturer(row.name, row.foldedIn.find((m) => m.id === hotspot.makerId)?.name)}
       </p>
       <p className="mt-0.5 text-xs text-content-secondary">{COPY.spotDetail(hotspot)}</p>
     </li>
