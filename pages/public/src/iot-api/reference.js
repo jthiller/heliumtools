@@ -51,14 +51,6 @@ const GATEWAY_FIELDS = [
     "Asserted antenna height above the ground in whole metres, not altitude above sea level. null when the chain holds no value.",
   ],
   ["antenna.readAt", "string", "When the service last read the antenna from chain (ISO 8601)."],
-  [
-    "maker",
-    "object or null",
-    "The Hotspot's maker: the company that issued it on chain, identified by the NFT collection it was minted into. Always present once the service carries makers (new in December 2026); read a missing key as null. null when the Hotspot has no resolved maker: not read yet, or read and found no IoT info account or no (verified) collection. Also null on a transient read failure, and that response is sent no-store; a null with the normal caching is the real answer.",
-  ],
-  ["maker.id", "number", "The service's own number for the maker: the id the traffic index's makers[] and the GeoJSON's maker use. Append-only, never renumbered or reused."],
-  ["maker.name", "string or null", 'The collection\'s on-chain name, as it is ("DATAONLY" for data-only Hotspots, which are issued without a maker). null only in the rare case the service has not read the collection\'s name yet.'],
-  ["maker.collection", "string", "The collection's mint address (base58)."],
 ];
 
 const UNPUBLISHED_TILES =
@@ -358,8 +350,6 @@ export const GROUPS = [
           "Load this first. It tells you which day the data runs through and which per-operator files exist.",
           "window.missingDays lists days that were not delivered. While it is not empty every total is a lower bound.",
           "files.ouis is the operators that have a file. An operator whose traffic all came through Hotspots with no location is in ouis[] but has no file.",
-          "makers[] and makersUnresolved break totals down by maker: every Hotspot with a delivered uplink in the window, located or not, counts once under its maker however many operators it delivered for, so the rows plus makersUnresolved equal totals in every window. Names are the collections' on-chain names as of when the build was published, so a name the service had not read yet stays null for that build's life and appears with the next one.",
-          "Both maker keys are left out entirely by a build made before the service carried makers (new in December 2026), so do not require them. A build where no maker was resolved yet has makers: [] and everything in makersUnresolved.",
           '404 {"error":"not published"}, never cached, while no build is published.',
         ],
         returns: "An object.",
@@ -372,16 +362,6 @@ export const GROUPS = [
           ["totals.packets", "object", "Delivered uplinks per window."],
           ["maxPackets", "object", "The largest single Hotspot-and-operator count per window. The top of a packet slider."],
           ["ouis[]", "array", "One row per operator, busiest first. The same rows as /v1/iot/ouis."],
-          [
-            "makers[]",
-            "array, optional",
-            "One row per maker, most gateways30d first, ties by id: id, name, collection, gateways1d / 7d / 30d and packets1d / 7d / 30d. id, name and collection read as in the Hotspot object's maker block.",
-          ],
-          [
-            "makersUnresolved",
-            "object, optional",
-            "The same six counts for the Hotspots with no resolved maker: not read yet, read and found no IoT info account or collection, or a Hotspot the service does not know. Present exactly when makers[] is.",
-          ],
           ["files", "object", "gateways and oui are paths on this origin (put an OUI id in place of {oui}); ouis lists the ids that have a file."],
         ],
         visual: "trafficIndex",
@@ -394,8 +374,8 @@ export const GROUPS = [
         use: "One operator's Hotspots as GeoJSON points with their packet counts, for drawing your own map.",
         params: [{ name: "oui", in: "path", default: SAMPLE.oui, hint: "An id from files.ouis" }],
         notes: [
-          "Each point is a located Hotspot with address, packets1d, packets7d and packets30d, so one file serves a 1, 7 or 30 day selector, and maker when the service has resolved it. The per-operator files are the only ones that carry maker.",
-          "/v1/iot/utilization/gateways.geojson is the whole network in one file (about 4 MB compressed, 15 MB of JSON): address, packets30d, ouiCount and ouis, and no maker.",
+          "Each point is a located Hotspot with address, packets1d, packets7d and packets30d, so one file serves a 1, 7 or 30 day selector.",
+          "/v1/iot/utilization/gateways.geojson is the whole network in one file (about 4 MB compressed, 15 MB of JSON): address, packets30d, ouiCount and ouis.",
           "Coordinates are [lng, lat] from the asserted location. There are no names; join on address.",
           "Served gzip-compressed. Browsers and curl --compressed decode it; a raw HTTP client has to gunzip. ETags are honoured, so If-None-Match answers 304.",
           "404, never cached, for an operator with no file and while the layer is unpublished. Treat it as an empty collection.",
@@ -406,11 +386,6 @@ export const GROUPS = [
           ["geometry.coordinates", "[lng, lat]", "The Hotspot's asserted location."],
           ["properties.address", "string", "The Hotspot's public key."],
           ["properties.packets1d / 7d / 30d", "number", "Uplinks delivered for this operator per window."],
-          [
-            "properties.maker",
-            "number, optional",
-            "The Hotspot's maker id, as in the index's makers[]. Left out when its maker is not resolved, and from every point of a build made before the service carried makers: read a missing key as unresolved. Read an id the index does not list (a file from the build beside it) as unresolved too.",
-          ],
         ],
         visual: "geojson",
       },
@@ -511,10 +486,6 @@ export const VOCABULARY = [
     "OUI",
     "The id a network operator registers on Helium to receive its devices' traffic. Traffic is counted per Hotspot per OUI, and the API returns the numbers only, never organisation names.",
   ],
-  [
-    "Maker",
-    "The company that issued a Hotspot on chain: its manufacturer, or a distributor that issued Hotspots under its own name. Each maker mints its Hotspots into its own NFT collection, and the API names a maker by that collection's on-chain name.",
-  ],
 ];
 
 /** Things that are true of every endpoint. */
@@ -544,11 +515,6 @@ export const CADENCE = [
     "Antenna gain and height",
     "Weekly",
     "Each located Hotspot is re-read from chain about once every 7 days, and straight away when its location changes. A change of gain or height alone can take that long to appear. antenna.readAt says when each was read.",
-  ],
-  [
-    "Maker",
-    "Once",
-    "Read from chain once per Hotspot by the hourly sync; a Hotspot's maker never changes after it is issued. One the service could not resolve is looked at again after 30 days. The traffic index and GeoJSON pick makers up with the next nightly build.",
   ],
   ["Density tiles", "Daily", "Rebuilt from the day's active Hotspots."],
   ["Modeled coverage", "Daily", "A Hotspot is re-modeled only when its location, antenna gain or elevation changes."],

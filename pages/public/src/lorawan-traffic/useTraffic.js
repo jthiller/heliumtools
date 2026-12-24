@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { fetchNetworkTraffic, fetchOuiTraffic } from "../lib/iotStatusApi.js";
 import { fetchWellKnownOuiNames } from "../lib/wellKnownOuis.js";
-import { assignHotspotIds, buildMakerRows, buildOuiRows } from "./data.js";
+import { assignHotspotIds, buildOuiRows } from "./data.js";
 
 /** Per-OUI files in flight at once. */
 const FILE_CONCURRENCY = 8;
@@ -14,9 +14,6 @@ const INITIAL = {
   error: null,
   index: null,
   rows: [],
-  // Maker rows (buildMakerRows), or null when the build has no maker data:
-  // the page then has no manufacturer view.
-  makerRows: null,
   // false when the well-known list didn't load: every OUI then reads "OUI <n>".
   namesLoaded: true,
   layers: new Map(), // oui -> { points, ids }
@@ -70,8 +67,7 @@ export default function useTraffic() {
       const queue = rows.map((r) => r.oui).filter((oui) => withFile.has(oui));
       // OUIs the index lists without a file have no located Hotspots.
       const layers = new Map(rows.filter((r) => !withFile.has(r.oui)).map((r) => [r.oui, EMPTY_LAYER]));
-      const makerRows = buildMakerRows(index);
-      setState({ ...INITIAL, status: queue.length ? "layers" : "ready", index, rows, makerRows, namesLoaded: names !== null, layers, total: queue.length });
+      setState({ ...INITIAL, status: queue.length ? "layers" : "ready", index, rows, namesLoaded: names !== null, layers, total: queue.length });
 
       const registry = new Map(); // Hotspot address -> small integer id
       let next = 0;

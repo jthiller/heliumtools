@@ -28,7 +28,6 @@ The page's point is that a reader sees what an endpoint returns before reading a
 1. Add or edit its entry in `reference.js` (`GROUPS`). `id` is its anchor, its key for cross-sample links and the name agents call it by; `params[].default` is what runs on scroll, so pick a value that returns something worth looking at. Put what a documented error status means in `answers` (`{ 404: "…" }`).
 2. If it needs a new picture, add a renderer to `visuals.jsx` and register it in `VISUALS`. A renderer gets `{ data, values, endpoint, send, rerun }` for a successful response only, and must return a short `Note` for the endpoint's empty and unpublished 200 answers, because those are documented behavior too.
 3. Check it against the live API. The page is its own test: a wrong claim sits next to the response that contradicts it.
-4. A field documented before the service serves it everywhere must say how a response without it reads, because a reader can run the sample beside it. The maker fields (December 2026) are the pattern: the Hotspot object's `maker` is "always present once the service carries makers; read a missing key as null", the traffic index's `makers[]` and `makersUnresolved` are "optional", left out by a build made before makers, and the GeoJSON's `properties.maker` is optional for the same reason. Once every live response carries the field, drop the rollout clause.
 
 ## Samples
 
