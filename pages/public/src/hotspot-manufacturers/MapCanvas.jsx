@@ -202,14 +202,15 @@ const MapCanvas = forwardRef(function MapCanvas(
 
   const getCursor = useCallback(({ isDragging }) => (isDragging ? "grabbing" : overDot.current ? "pointer" : "grab"), []);
 
-  // deck.gl makes its wrapper the focusable, keyboard-driven element; name it.
+  // deck.gl makes its wrapper the focusable, keyboard-driven element, with an
+  // inline `outline: none`. Name it, and show when the keyboard is on it.
   const handleLoad = useCallback(() => {
     const el = boxRef.current?.querySelector("#deckgl-wrapper");
     if (!el) return;
     wrapper.current = el;
     el.setAttribute("role", "region");
     el.setAttribute("aria-label", COPY.mapLabel);
-    el.style.outlineOffset = "-3px";
+    el.classList.add("focus-visible:!outline", "focus-visible:!outline-[3px]", "focus-visible:!-outline-offset-[3px]", "focus-visible:!outline-accent");
   }, [boxRef]);
 
   // ---- layers ----
