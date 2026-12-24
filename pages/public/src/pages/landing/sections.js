@@ -8,7 +8,7 @@
 // Section: { id, title, description, tools }. `id` names the section's region
 // (its h2's id). Tool: { slug, name, description, href, badge, featured?,
 // disabled? }. `badge: "New"` marks the three most recently added tools only
-// (today Council Emissions, LoRaWAN Traffic Map and Helium IoT API): a new
+// (today LoRaWAN Traffic Map, Helium IoT API and Hotspot Manufacturer Map): a new
 // tool takes it from the oldest of the three. `featured`: the card spans two grid columns wherever the grid
 // has two or more (its preview config then needs a `featured` print set).
 // `disabled`: shown as a plain, unfocusable "Coming Soon" card. `hidden`: left
@@ -17,9 +17,10 @@
 // The order is also the layout: a featured card that reaches the end of a row
 // with only one column left wraps to the next row and leaves a hole, which the
 // bake reports. Add a Hotspot sits third in its section for that reason: no
-// featured card wraps (with sixteen cards every row fills at two and at three
-// columns), and the palette's neighbour rule holds at 3, 2 and 1 columns. A
-// card added ahead of Add a Hotspot would make it wrap at two columns.
+// featured card wraps, and the palette's neighbour rule holds at 3, 2 and 1
+// columns. A card added ahead of Add a Hotspot would make it wrap at two columns.
+// Seventeen cards take nineteen cells, so at two and at three columns the last
+// row holds one card, Brand Guidelines.
 
 const ALL_SECTIONS = [
   {
@@ -134,6 +135,14 @@ const ALL_SECTIONS = [
         href: "/lorawan-traffic",
         badge: "New",
       },
+      {
+        slug: "hotspot-manufacturers",
+        name: "Hotspot Manufacturer Map",
+        description:
+          "See active Helium Hotspots by manufacturer. One dot for each active LoRaWAN Hotspot with a location, updated daily.",
+        href: "/hotspot-manufacturers",
+        badge: "New",
+      },
     ],
   },
   {
@@ -159,11 +168,10 @@ const ALL_SECTIONS = [
     ],
   },
   {
-    // After HNT Holders, not before it: Holders, Developers, Governance and
-    // Brand fill the last two rows at three columns, and this is the only
-    // order of the four that keeps Council Emissions' sea green out from under
-    // LoRaWAN Traffic Map's jade and Brand last (previews/tones.js has the
-    // palette side of it).
+    // After HNT Holders, not before it: with Brand last, any order that puts
+    // Developers or Governance ahead of Holders sets Holders' magenta against
+    // Brand's orchid, or Council Emissions' sea green against LoRaWAN Traffic
+    // Map's jade, at some width (previews/tones.js). The bake checks the order.
     id: "developers",
     title: "Developers",
     description: "Public APIs to build on, no key required",
@@ -199,7 +207,7 @@ const ALL_SECTIONS = [
         description:
           "Every HNT emission to the five HIP-149 Advisory Council seats, and where that HNT went next: held, swapped, staked, or sent to an exchange.",
         href: "/council-emissions",
-        badge: "New",
+        badge: null,
       },
     ],
   },

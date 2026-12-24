@@ -3,7 +3,7 @@
 //
 //   Wallet   rose 8           Network  teal 195, cyan 228, neutral stone
 //   Hotspot  orange 48, amber 80, green 134, jade 166, then orange 44,
-//            amber 75 and jade 168 as second shade steps
+//            amber 75, jade 168 and green 130 as second shade steps
 //   Holders  violet 300, magenta 330   Developers  azure 240, indigo 270
 //   Governance  sea green 180          Brand       orchid 342
 //
@@ -17,11 +17,12 @@
 // (it differs by chroma, not hue), but two neutrals may never touch.
 // scripts/tool-previews/bake.mjs checks every adjacency at all three widths,
 // that each hued ground measures its declared `hue`, and that a neutral's
-// grounds stay under chroma .02. The Hotspot section has seven tools and
-// four hues, so three pairs share a hue at a second shade step: IoT Setup and
+// grounds stay under chroma .02. The Hotspot section has eight tools and
+// four hues, so four pairs share a hue at a second shade step: IoT Setup and
 // Reward Claimer, Mobile WiFi and Hotspot Map, Add a Hotspot and LoRaWAN
-// Traffic Map. No pair touches at any width; reordering sections.js can change
-// that, and the bake will say so.
+// Traffic Map, Update Hotspot Location and Hotspot Manufacturer Map. No pair
+// touches at any width; reordering sections.js can change that, and the bake
+// will say so.
 //
 // Tokens, per theme:
 //   g1 → g2  the ground gradient (top → bottom)
@@ -120,6 +121,13 @@ const HOTSPOT = [
     hue: 168,
     light: { g1: "#C3EDDC", g2: "#A5E1C9", glow: "#EDFAF4", ink: "#002F21", shade: "5 117 88" },
     dark: { g1: "#046D52", g2: "#007D5E", glow: "#009E78B3", ink: "#F3FDF8", shade: "0 20 12" },
+  },
+  {
+    // green, step 2 (Hotspot Manufacturer Map): the last card of the section, whose
+    // neighbours at the three widths leave only 105 to 138 in this arc.
+    hue: 130,
+    light: { g1: "#D4EBBE", g2: "#BEDE9F", glow: "#F2F9EB", ink: "#1B2D02", shade: "79 111 40" },
+    dark: { g1: "#466A12", g2: "#537723", glow: "#6D9D2DB3", ink: "#F7FCF3", shade: "8 19 0" },
   },
 ];
 
