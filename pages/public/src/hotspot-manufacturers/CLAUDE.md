@@ -129,7 +129,7 @@ Lists are capped at 100. Unknown has `id: null`. The tools name no Hotspots: `fi
 
 The `/` card (`pages/public/src/pages/landing/previews/hotspot-manufacturers.js`, the last card of Hotspot Operators, green step 2, `TONES.hotspot[7]`) is two prints from this page: the anchor is Europe's dots over the labelled basemap with the sidebar cropped out (`map-europe.png`); laid over its top is a dpr-3 macro of the first three manufacturer rows (swatch, name, Hotspots, share, share bar; `makers.png`), whose swatches are the map's legend. `scripts/tool-previews/capture/hotspot-manufacturers.mjs` loads the page with no wallet and no filters, waits for `data-map-status="ready"`, sets the camera through deck's own `onViewStateChange`, and clicks and hovers nothing, so no Hotspot is named. Figures are live and change daily. `FIXTURE` runs the script against a synthetic build to try it; never bake prints from that.
 
-Re-capture and re-bake when a change touches the dots' look (`theme.js`: any color, radius, outline), the draw order, the basemap style, the manufacturer row (`RowFace`), or anything the script finds: `data-map-status`, `data-maker`, the `h1` and its `.rounded-xl` card, the list's `.overflow-y-auto` scroller, the `deckgl-overlay` canvas. See `pages/public/src/pages/landing/CLAUDE.md`.
+Re-capture and re-bake when a change touches the dots' look (`theme.js`: any color, radius, outline), the draw order, the basemap style, the manufacturer row (`Row` in `panels.jsx`), or anything the script finds: `data-map-status`, `data-maker`, the `h1` and its `.rounded-xl` card, the list's `.overflow-y-auto` scroller, the `deckgl-overlay` canvas. See `pages/public/src/pages/landing/CLAUDE.md`.
 
 ## Gotchas
 

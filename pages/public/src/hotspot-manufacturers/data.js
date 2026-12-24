@@ -3,6 +3,7 @@
 // works on come from lib/iotStatusApi.js by way of load.js. Colors and dot sizes
 // live in theme.js, sentences in copy.js.
 import { latLngToCell } from "h3-js";
+import { numberFormatter } from "../lib/utils.js";
 import {
   ACCENTS,
   COLORED_MAKERS,
@@ -754,8 +755,7 @@ export const NO_TRAFFIC_DATA = "traffic data is not available for this build, so
 
 // ---- numbers and dates ----
 
-const WHOLE = new Intl.NumberFormat("en-US");
-export const fmtCount = (n) => WHOLE.format(n);
+export const fmtCount = (n) => numberFormatter.format(n);
 
 /** A share of a total: "44.1%". "100%" only for all of it and "0%" only for none. */
 export function fmtShare(n, total) {

@@ -51,7 +51,7 @@ import {
   writeUrlState,
 } from "./data.js";
 import MapCanvas from "./MapCanvas.jsx";
-import { AboutData, FiltersFold, ManufacturerPanel, PageIntro, SheetSummary, SpotBody, SpotCard } from "./panels.jsx";
+import { AboutData, FOCUS, FiltersFold, ManufacturerPanel, PageIntro, SheetSummary, SpotBody, SpotCard } from "./panels.jsx";
 import useMakersMap from "./useMakersMap.js";
 import useMapInsets from "./useMapInsets.js";
 import useSpotRows from "./useSpotRows.js";
@@ -171,7 +171,6 @@ export default function HotspotManufacturers() {
   const onClear = useCallback(() => applyPicks(() => []), [applyPicks]);
 
   // ---- camera ----
-  const onSettle = useCallback((next) => setCamera(next), []);
   const onUserMove = useCallback(() => setPlaced(true), []);
   /** Frame the picked manufacturers' dots that pass the filters, or everything. */
   const frame = useCallback(() => {
@@ -402,7 +401,7 @@ export default function HotspotManufacturers() {
                     ref={backRef}
                     type="button"
                     onClick={closeSpot}
-                    className="-my-1 flex items-center gap-1.5 rounded py-2 text-xs font-medium text-content-secondary transition hover:text-content focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                    className={`-my-1 flex items-center gap-1.5 rounded py-2 text-xs font-medium text-content-secondary transition hover:text-content ${FOCUS}`}
                   >
                     <ArrowLeftIcon className="h-3.5 w-3.5" aria-hidden="true" />
                     {COPY.backToManufacturers}
@@ -476,7 +475,7 @@ export default function HotspotManufacturers() {
             readInsets={readInsets}
             initialCamera={initialCamera}
             onPick={onPick}
-            onSettle={onSettle}
+            onSettle={setCamera}
             onUserMove={onUserMove}
           />
         )}

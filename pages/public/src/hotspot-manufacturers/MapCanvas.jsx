@@ -125,7 +125,7 @@ const MapCanvas = forwardRef(function MapCanvas(
   // A taller window needs a closer minimum zoom.
   const handleResize = useCallback(() => {
     zoomGoal.current = null;
-    setViewState((prev) => ({ ...fitCamera(prev, sizeOf()) }));
+    setViewState((prev) => fitCamera(prev, sizeOf()));
   }, [sizeOf]);
 
   // Quick clicks add up: each counts from where the last one is going, not from

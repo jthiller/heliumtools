@@ -28,7 +28,8 @@ const SKELETON_LIMIT = 5;
 /** Days behind today at which the data day is called out as old. */
 const STALE_DAYS = 3;
 
-const FOCUS = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40";
+/** The focus ring of a button on a panel. */
+export const FOCUS = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40";
 const SMALL_BUTTON = `rounded-lg border border-border px-2.5 py-1 text-xs font-medium text-content-secondary transition hover:bg-surface-inset hover:text-content ${FOCUS}`;
 const TEXT_BUTTON = `rounded font-medium text-content underline underline-offset-2 hover:opacity-80 ${FOCUS}`;
 
@@ -272,45 +273,10 @@ function ShareBar({ rows, counts, colors, picks, isDark }) {
   );
 }
 
-/**
- * One row's face. `count` null means not known yet; `networkShare` is a percentage
- * in the In view scope and null otherwise. The columns and the row's height are
- * the same either way.
- */
-function RowFace({ name, note, color, count, share, networkShare, networkText, quiet, picked, control }) {
-  return (
-    <>
-      <Swatch color={color} />
-      <span className="min-w-0 flex-1">
-        <span className={`flex h-4 items-center ${control ? "pr-3.5" : ""}`}>
-          <span className={`truncate font-semibold leading-4 ${note ? "text-xs" : "text-[13px]"} ${quiet ? "text-content-secondary" : "text-content"}`}>{name}</span>
-          {note && <span className="shrink-0 whitespace-nowrap text-[10.5px] leading-4 text-content-secondary">{note}</span>}
-          {picked && <CheckIcon className="ml-1 h-3.5 w-3.5 shrink-0 text-accent-text" strokeWidth={2.5} aria-hidden="true" />}
-        </span>
-        <span aria-hidden="true" className="relative mt-[5px] block h-1 rounded-full bg-surface-inset">
-          <span
-            className="block h-full rounded-full transition-[width] duration-200 motion-reduce:transition-none"
-            style={{ width: `${share}%`, minWidth: count > 0 ? 2 : 0, background: color }}
-          />
-          {networkShare !== null && (
-            <span className="absolute -top-0.5 h-2 w-0.5 -translate-x-1/2 bg-content" style={{ left: `clamp(1px, ${networkShare}%, calc(100% - 1px))` }} />
-          )}
-        </span>
-      </span>
-      <span className="w-[102px] shrink-0 text-right tabular-nums">
-        <span className="flex h-4 items-center justify-end text-xs leading-4 text-content">
-          <span className="w-12 font-medium">{count === null ? COPY.unknownCount : fmtCount(count)}</span>
-          <span className="w-[54px]">{networkText.own}</span>
-        </span>
-        <span className="block h-[13px] text-[10.5px] leading-[13px] text-content-secondary">{networkText.network}</span>
-      </span>
-    </>
-  );
-}
-
 const ROW = "flex h-10 w-full items-start gap-2.5 px-4 pt-[6px] text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40 max-md:h-11 max-md:pt-2 [&>span:first-child]:mt-0.5";
 const LINE = "relative border-b border-border-muted last:border-b-0";
 
+/** One row. `count` null means not known yet, `networkCount` null the network scope. The columns and the height are the same either way. */
 function Row({ rowKey, name, note, color, count, total, networkCount, networkTotal, picked, faded, indent, control, onToggle }) {
   const inView = networkCount !== null;
   const own = count === null ? "" : fmtShare(count, total);
@@ -325,18 +291,37 @@ function Row({ rowKey, name, note, color, count, total, networkCount, networkTot
       onClick={() => onToggle(rowKey)}
       className={`${ROW} ${indent ? "!pl-[38px]" : ""} ${picked ? "bg-accent-surface" : "hover:bg-surface-inset"}`}
     >
-      <RowFace
-        name={name}
-        note={note}
-        color={color}
-        count={count}
-        share={count === null ? 0 : percent(count, total)}
-        networkShare={inView ? percent(networkCount, networkTotal) : null}
-        networkText={{ own, network: inView ? COPY.networkShare(network) : null }}
-        quiet={faded || count === 0}
-        picked={picked}
-        control={control}
-      />
+      <Swatch color={color} />
+      <span className="min-w-0 flex-1">
+        <span className={`flex h-4 items-center ${control ? "pr-3.5" : ""}`}>
+          <span
+            className={`truncate font-semibold leading-4 ${note ? "text-xs" : "text-[13px]"} ${faded || count === 0 ? "text-content-secondary" : "text-content"}`}
+          >
+            {name}
+          </span>
+          {note && <span className="shrink-0 whitespace-nowrap text-[10.5px] leading-4 text-content-secondary">{note}</span>}
+          {picked && <CheckIcon className="ml-1 h-3.5 w-3.5 shrink-0 text-accent-text" strokeWidth={2.5} aria-hidden="true" />}
+        </span>
+        <span aria-hidden="true" className="relative mt-[5px] block h-1 rounded-full bg-surface-inset">
+          <span
+            className="block h-full rounded-full transition-[width] duration-200 motion-reduce:transition-none"
+            style={{ width: `${count === null ? 0 : percent(count, total)}%`, minWidth: count > 0 ? 2 : 0, background: color }}
+          />
+          {inView && (
+            <span
+              className="absolute -top-0.5 h-2 w-0.5 -translate-x-1/2 bg-content"
+              style={{ left: `clamp(1px, ${percent(networkCount, networkTotal)}%, calc(100% - 1px))` }}
+            />
+          )}
+        </span>
+      </span>
+      <span className="w-[102px] shrink-0 text-right tabular-nums">
+        <span className="flex h-4 items-center justify-end text-xs leading-4 text-content">
+          <span className="w-12 font-medium">{count === null ? COPY.unknownCount : fmtCount(count)}</span>
+          <span className="w-[54px]">{own}</span>
+        </span>
+        <span className="block h-[13px] text-[10.5px] leading-[13px] text-content-secondary">{inView ? COPY.networkShare(network) : null}</span>
+      </span>
     </button>
   );
 }
@@ -407,7 +392,7 @@ export function ManufacturerPanel({
     <ul aria-label={COPY.manufacturers}>
       {found.filter((r) => flat || r.group === "colored").map((r) => maker(r))}
       {!flat && others.length > 0 && (
-        <li className="relative border-b border-border-muted last:border-b-0">
+        <li className={LINE}>
           <Row
             {...line}
             rowKey={OTHER_KEY}
