@@ -67,7 +67,7 @@ Four scripts finish with a macro pass: `dc-mint`, `hotspot-claimer`, `iot-onboar
 | `hotspot-map` | Wallet lookup, then Add to Map for 2,172 NYC Hotspots: framed hero, pitched perspective, a selected Hotspot, and a dpr-3 hover tooltip. | `nyc`, typed into the lookup (no connect). The pulse is held via `Date.now`. |
 | `iot-api` | `/iot-api` at a 640 px layout, every captured sample finished: the worked example's London map and its count, the "Hotspots in a hex" request line and figures, the modeled coverage tile map, and the active-Hotspots history. Nothing is hovered, and no shot frames a Hotspot's name or address. | None. Live data from `api-iot.heliumtools.org`. |
 | `lorawan-traffic` | Every operator's file loaded, 30d: the map area as framed on load and with the camera on Europe, plus dpr-3 macros of the filter card and the operator picker's first rows. Nothing is clicked or hovered, so no single Hotspot is named. | None. Live network data; operator names from Helium's well-known list. |
-| `hotspot-manufacturers` | `/hotspot-manufacturers` with every dot in and no filter: the map area as framed on load and with the camera on Europe, plus dpr-3 macros of the intro card and the manufacturer list's first rows. Nothing is clicked or hovered, so no Hotspot is named. | None. Live data from `api-iot.heliumtools.org`, or a synthetic build with `FIXTURE` (below), which is only for trying the script: never bake prints from it. |
+| `hotspot-manufacturers` | `/hotspot-manufacturers` with every dot in and no filter: the map area as framed on load and with the camera on Europe, plus dpr-3 macros of the intro card and the manufacturer list's first rows. Nothing is clicked or hovered, so no Hotspot is named. | None. Live data from `api-iot.heliumtools.org`, or a synthetic build with `FIXTURE` (see [Fixtures](#fixtures)), which is only for trying the script: never bake prints from it. **Its prints are not committed yet: the branch that adds this tool must not merge until they are** (captured live, baked, committed). |
 | `iot-onboard` | A paired Hotspot: Diagnostics, WiFi scan with Rooftop-Mesh-5G picked, Full Onboard mode, and the location step in Barcelona. Macros: identity bar, WiFi card and mode block (dpr 3). | `single`, fake-connected. `navigator.bluetooth` is mocked (`iot-onboard.ble-mock.mjs`). `POST /iot-onboard/lookup` is mocked. |
 | `l1-migration` | A legacy B58 address typed in, the derived Helium/Solana pair, and the "Migration successful!" banner. | `main`, typed (no connect). `POST /l1-migration/migrate` is mocked. |
 | `mobile-onboard` | Manage list and detail (location moved one cell north, not submitted), the Token-step name grind, the Location step, and the AP Setup Guide's RadSec and Passpoint blocks. | `nyc`, fake-connected. `POST /mobile-onboard/status` is mocked for the freshly ground key. |
@@ -77,6 +77,18 @@ Four scripts finish with a macro pass: `dc-mint`, `hotspot-claimer`, `iot-onboar
 | `council-emissions` | The emissions timeline (five seat lanes) and the "Where it went, by seat" bars at 1024 px, plus the "Emitted to seats" stat tile at dpr 3. Nothing is clicked. | None. The page shows the five HIP-149 council seat wallets from chain; the owner approved them for the card. |
 | `ve-hnt` | Macros only: the summary ledger and the two position cards (delegated to MOBILE, undelegated) at 412 px (dpr 3). | `empty`, by URL. |
 | `wallet-dashboard` | Three phases (`nyc`, `large`, `main`): viewport and hero, the fleet map, Mobile and timeline cards, and a coverage footprint. Pass phase names to run only those. | By URL: `nyc`, `large`, `main`. `BASE` must serve the Mobile engine deps (see the script header). |
+
+## Fixtures
+
+`/hotspot-manufacturers` can be opened on a synthetic day of data, with no server. `FIXTURE` names a directory that `fixtures/makers-map.mjs` wrote; `DIST` is a build, as above.
+
+```bash
+node fixtures/makers-map.mjs --out /tmp/makers-map                                                  # makes one, from public reads
+DIST=/tmp/dist FIXTURE=/tmp/makers-map node check-hotspot-manufacturers.mjs                         # the checks
+DIST=/tmp/dist FIXTURE=/tmp/makers-map OUT_DIR=$(mktemp -d) node capture/hotspot-manufacturers.mjs  # tries the capture
+```
+
+What the checks cover, and what to look at in their screenshots: "Checking in a browser" in `pages/public/src/hotspot-manufacturers/CLAUDE.md`.
 
 ## Bake
 
