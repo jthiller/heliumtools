@@ -33,8 +33,20 @@ export const DATA_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 // by concurrent callers (StrictMode, the WebMCP tool alongside the page).
 const CACHE_TTL_MS = 5 * 60 * 1000;
 
-function apiFetch(path, signal) {
-  return fetch(`${IOT_STATUS_API_BASE}${path}`, { signal: withTimeout(signal, 15_000) });
+function apiFetch(path, signal, cache) {
+  return fetch(`${IOT_STATUS_API_BASE}${path}`, { cache, signal: withTimeout(signal, 15_000) });
+}
+
+/** `read()`, once more after a dropped connection, a timeout or a 5xx. A 4xx is an answer. */
+export async function retryOnce(read, delayMs, signal) {
+  try {
+    return await read();
+  } catch (err) {
+    throwIfAborted(signal);
+    if (err?.status && err.status < 500) throw err;
+    await abortableDelay(delayMs, signal);
+    return read();
+  }
 }
 
 // ── Per-Hotspot gateway record (status + 30-day utilization summary) ─────────
@@ -454,10 +466,7 @@ function normalizeMakersMapIndex(data) {
 async function requestMakersMapIndex({ signal } = {}) {
   // `no-store`: the edge can hand the browser a max-age of hours, and an old
   // index names a file that is eventually retired.
-  const res = await fetch(`${IOT_STATUS_API_BASE}/v1/iot/makers/map`, {
-    cache: "no-store",
-    signal: withTimeout(signal, 15_000),
-  });
+  const res = await apiFetch("/v1/iot/makers/map", signal, "no-store");
   if (res.status === 404) return { published: false };
   const data = await parseJson(res);
   throwIfApiError(res, data);
@@ -532,17 +541,7 @@ async function requestMakersMapFile(path, { signal } = {}) {
     if (!res.ok) throw new ApiError(`Request failed (${res.status})`, { status: res.status });
     return res.arrayBuffer();
   };
-  let body;
-  try {
-    body = await read();
-  } catch (err) {
-    throwIfAborted(signal);
-    // Once more for a dropped connection, a timeout or a 5xx. A 4xx is an answer.
-    if (err?.status && err.status < 500) throw err;
-    await abortableDelay(500, signal);
-    body = await read();
-  }
-  return decodeMakersMap(await gunzipIfNeeded(body));
+  return decodeMakersMap(await gunzipIfNeeded(await retryOnce(read, 500, signal)));
 }
 
 /**
@@ -558,10 +557,7 @@ const HEX_GATEWAYS_MAX = 1000;
 
 async function requestHexGateways(h3, { signal } = {}) {
   // `no-cache` revalidates: the default lets the browser keep an answer for hours.
-  const res = await fetch(`${IOT_STATUS_API_BASE}/v1/gateways/hex/${encodeURIComponent(h3)}`, {
-    cache: "no-cache",
-    signal: withTimeout(signal, 15_000),
-  });
+  const res = await apiFetch(`/v1/gateways/hex/${encodeURIComponent(h3)}`, signal, "no-cache");
   const data = await parseJson(res);
   throwIfApiError(res, data);
   if (!Array.isArray(data)) throw new Error("Malformed Hotspot list");

@@ -1,23 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { abortableDelay, throwIfAborted } from "../lib/abort.js";
-import { fetchHexGateways } from "../lib/iotStatusApi.js";
+import { fetchHexGateways, retryOnce } from "../lib/iotStatusApi.js";
 import { cellAt, joinCell, recordsAt, slotLookup } from "./data.js";
 
 /** Cells read at once. A spot has ten at most. */
 const CONCURRENCY = 4;
 const IDLE = { id: null, attempt: 0, cells: null };
-
-/** One cell's rows, tried once more after a dropped connection or a 5xx. */
-async function readCell(h3, signal) {
-  try {
-    return await fetchHexGateways(h3, { signal });
-  } catch (err) {
-    throwIfAborted(signal);
-    if (err?.status && err.status < 500) throw err;
-    await abortableDelay(400, signal);
-    return fetchHexGateways(h3, { signal });
-  }
-}
 
 /**
  * The named Hotspots at a clicked spot, read live and matched to the day's
@@ -46,7 +33,7 @@ export default function useSpotRows(spot, scene, rows) {
         const place = spot.cells[i];
         const h3 = cellAt(place);
         try {
-          const { rows: live, truncated } = await readCell(h3, signal);
+          const { rows: live, truncated } = await retryOnce(() => fetchHexGateways(h3, { signal }), 400, signal);
           cells[i] = { h3, ...place, ...joinCell(records[i], live, slotOf), truncated, error: null };
         } catch (error) {
           cells[i] = { h3, ...place, rows: [], exact: false, truncated: false, error };
