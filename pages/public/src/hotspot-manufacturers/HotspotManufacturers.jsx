@@ -27,7 +27,6 @@ import {
   fitCamera,
   fitPicks,
   flagMask,
-  hexToRgb,
   hitsUnder,
   lentSlots,
   nextPicked,
@@ -39,6 +38,7 @@ import {
   slotHex,
   slotLookup,
   slotMask,
+  slotRgba,
   spotAt,
   spotCamera,
   spotNote,
@@ -52,7 +52,6 @@ import {
 } from "./data.js";
 import MapCanvas from "./MapCanvas.jsx";
 import { AboutData, FiltersFold, ManufacturerPanel, PageIntro, SheetSummary, SpotBody, SpotCard } from "./panels.jsx";
-import { DOT_ALPHA } from "./theme.js";
 import useMakersMap from "./useMakersMap.js";
 import useMapInsets from "./useMapInsets.js";
 import useSpotRows from "./useSpotRows.js";
@@ -126,19 +125,20 @@ export default function HotspotManufacturers() {
   const slotOn = useMemo(() => slotMask(rows, picks), [rows, picks]);
   const flagOn = useMemo(() => flagMask({ type, traffic }), [type, traffic]);
   const slotColors = useMemo(() => slotHex(rows, accents, isDark, { unknownPicked }), [rows, accents, isDark, unknownPicked]);
-  const rgba = useMemo(() => slotColors.map((hex) => [...hexToRgb(hex), DOT_ALPHA]), [slotColors]);
+  const rgba = useMemo(() => slotRgba(slotColors), [slotColors]);
   const lentTo = useMemo(() => lentSlots(rows, accents), [rows, accents]);
 
   const colors = useMemo(() => scene && sceneColors(scene, rgba), [scene, rgba]);
   const lentScene = useMemo(() => (scene && lentTo.length ? subScene(scene, lentTo, "lent") : null), [scene, lentTo]);
+  const lentColors = useMemo(() => lentScene && sceneColors(lentScene, rgba), [lentScene, rgba]);
   const isolating = picks.length > 0;
   const drawables = useMemo(() => {
     if (!scene) return NO_DRAWABLES;
     const out = [drawable(scene, colors, sceneShown(scene, slotOn, flagOn, lentTo))];
     if (isolating) out.unshift(contextDrawable(scene, contextShown(scene, slotOn, flagOn)));
-    if (lentScene) out.push(drawable(lentScene, sceneColors(lentScene, rgba), sceneShown(lentScene, slotOn, flagOn)));
+    if (lentScene) out.push(drawable(lentScene, lentColors, sceneShown(lentScene, slotOn, flagOn)));
     return out;
-  }, [scene, colors, lentScene, lentTo, slotOn, flagOn, rgba, isolating]);
+  }, [scene, colors, lentScene, lentColors, lentTo, slotOn, flagOn, isolating]);
 
   // ---- counts ----
   // Picks never change them. Before the dots, and when they failed, the index's
@@ -336,7 +336,9 @@ export default function HotspotManufacturers() {
     <ManufacturerPanel
       index={index}
       rows={rows}
-      picked={picked}
+      slotColors={slotColors}
+      slotOn={slotOn}
+      picks={picks}
       isDark={isDark}
       onToggle={onToggle}
       onClear={onClear}

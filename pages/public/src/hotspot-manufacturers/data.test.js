@@ -209,10 +209,9 @@ test("theme: dot, outline and ring sizes by zoom", () => {
 });
 
 test("swatches fade with a selection; a picked Unknown takes the other gray", () => {
-  const plain = { picks: [], accents: new Map() };
-  assert.deepEqual(swatchHex(rows, plain, false), slotHex(rows, new Map(), false));
-  const picked = nextPicked(null, [5, 0], rows);
-  const hex = swatchHex(rows, picked, false);
+  const swatches = ({ picks, accents }) => swatchHex(slotHex(rows, accents, false, { unknownPicked: picks.includes(0) }), slotMask(rows, picks), false);
+  assert.deepEqual(swatches({ picks: [], accents: new Map() }), slotHex(rows, new Map(), false));
+  const hex = swatches(nextPicked(null, [5, 0], rows));
   assert.equal(hex[row("Linxdot").slot], theme.ACCENTS[0].light);
   assert.equal(hex[row("Unknown").slot], theme.OTHER.light);
   assert.equal(hex[row("Bobcat").slot], theme.FADED.light);
@@ -265,7 +264,7 @@ test("which of two manufacturers is on top at a shared spot is an even draw", ()
 });
 
 test("scene colors are the slots' colors", () => {
-  const rgba = slotRgba(rows, new Map(), false);
+  const rgba = slotRgba(slotHex(rows, new Map(), false));
   const colors = sceneColors(scene, rgba);
   assert.equal(colors.size, 4);
   assert.equal(colors.value.length, scene.length * 4);
@@ -602,7 +601,7 @@ test("lent dots leave the base, come back in their own scene on top, and are hit
     assert.equal(scene.position.value[i * 2], top.position.value[k * 2]);
     if (k) assert.ok(top.base[k - 1] < i, "in the same order");
   });
-  const rgba = slotRgba(rows, picked.accents, false);
+  const rgba = slotRgba(slotHex(rows, picked.accents, false));
   assert.deepEqual([...sceneColors(top, rgba).value.slice(0, 3)], hexToRgb(theme.ACCENTS[0].light));
   // London has a Bobcat, a SenseCAP (not picked) and a Linxdot in one cell.
   const drawables = [contextDrawable(scene, contextShown(scene, on, ANY)), drawable(scene, null, baseShown), drawAll(top, on)];

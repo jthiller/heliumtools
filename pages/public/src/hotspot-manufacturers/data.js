@@ -165,16 +165,11 @@ export function slotHex(rows, accents, isDark, { unknownPicked = false } = {}) {
   });
 }
 
-/** Each slot's dot color as [r, g, b, a]. */
-export const slotRgba = (rows, accents, isDark, options) =>
-  slotHex(rows, accents, isDark, options).map((hex) => [...hexToRgb(hex), DOT_ALPHA]);
+/** slotHex's colors as the dots take them, [r, g, b, a] per slot. */
+export const slotRgba = (slotColors) => slotColors.map((hex) => [...hexToRgb(hex), DOT_ALPHA]);
 
-/** Each row's swatch: its dots' color, which is Faded for whatever a selection leaves out. */
-export function swatchHex(rows, { picks, accents }, isDark) {
-  const on = slotMask(rows, picks);
-  const colors = slotHex(rows, accents, isDark, { unknownPicked: picks.includes(UNKNOWN_KEY) });
-  return colors.map((hex, slot) => (on[slot] ? hex : FADED[isDark ? "dark" : "light"]));
-}
+/** Each row's swatch: its dots' color (slotHex), which is Faded for whatever a selection leaves out (slotMask). */
+export const swatchHex = (slotColors, slotOn, isDark) => slotColors.map((hex, slot) => (slotOn[slot] ? hex : FADED[isDark ? "dark" : "light"]));
 
 /** The group row's swatch. */
 export const groupHex = (picks, isDark) => (!picks.length || picks.includes(OTHER_KEY) ? OTHER : FADED)[isDark ? "dark" : "light"];

@@ -18,7 +18,6 @@ import {
   groupCount,
   groupHex,
   searchRows,
-  slotMask,
   swatchHex,
 } from "./data.js";
 
@@ -344,7 +343,8 @@ function Row({ rowKey, name, note, color, count, total, networkCount, networkTot
 
 /**
  * The manufacturers: the scope, the split, and one row each. Clicking a row
- * isolates its dots. `counts` ({ bySlot, total }, null while not known) is for the
+ * isolates its dots. `slotColors` and `slotOn` are data.js slotHex and slotMask
+ * for `picks`. `counts` ({ bySlot, total }, null while not known) is for the
  * scope on show and `networkCounts` for the whole network, both under the same
  * type and traffic. `state` is "loading", "failed" (the dots; the counts stand
  * unless a filter is set) or "ready". `listClassName` gives the list a floor and its own scroller; without it
@@ -353,7 +353,9 @@ function Row({ rowKey, name, note, color, count, total, networkCount, networkTot
 export function ManufacturerPanel({
   index,
   rows,
-  picked,
+  slotColors,
+  slotOn,
+  picks,
   isDark,
   onToggle,
   onClear,
@@ -371,9 +373,7 @@ export function ManufacturerPanel({
   const [open, setOpen] = useState(false);
   const membersId = useId();
   const labelId = useId();
-  const { picks } = picked;
-  const colors = swatchHex(rows, picked, isDark);
-  const slotOn = slotMask(rows, picks);
+  const colors = swatchHex(slotColors, slotOn, isDark);
   const inView = scope === "view";
 
   const found = searchRows(rows, query).filter((r) => r.group !== "unknown" || r.located > 0);
