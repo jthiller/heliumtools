@@ -23,7 +23,7 @@ const DEVICE_PROPS = { webgl: { antialias: false, preserveDrawingBuffer: false }
  * The tooltip beside the pointer. It holds its own state, so moving from one
  * dot to the next renders this and nothing else.
  */
-const HoverTip = forwardRef(function HoverTip({ win, view, makerOf }, ref) {
+const HoverTip = forwardRef(function HoverTip({ win }, ref) {
   const [hover, setHover] = useState(null); // { row, point }
   const el = useRef(null);
   const at = useRef({ x: 0, y: 0 });
@@ -46,20 +46,17 @@ const HoverTip = forwardRef(function HoverTip({ win, view, makerOf }, ref) {
     [],
   );
   if (!hover) return null;
-  const maker = makerOf ? makerOf(hover.point) : null;
-  return <MapTooltip hover={{ ...hover, packets: hover.point[PROP[win]], maker }} view={view} win={win} tooltipRef={el} initialPos={at.current} />;
+  return <MapTooltip hover={{ ...hover, packets: hover.point[PROP[win]] }} win={win} tooltipRef={el} initialPos={at.current} />;
 });
 
 /**
- * Props: `scene` and `sizes` (data.js buildScene or buildMakerScene /
- * sceneSizes), `ring` ({ lng, lat } of a clicked spot, or null), `win`,
- * `view` ("operator" | "maker") and `makerOf(point)` (the point's maker row,
- * or null without makers) for the tooltip, `isDark`, `isMobile`, `boxRef`
+ * Props: `scene` and `sizes` (data.js buildScene / sceneSizes), `ring` ({ lng,
+ * lat } of a clicked spot, or null), `win`, `isDark`, `isMobile`, `boxRef`
  * (the element the map fills), `onPick({ x, y, viewport })` for a click on the
  * map and `onUserMove()` when the user drags or zooms. The ref exposes
  * `fitBounds([west, south, east, north])`.
  */
-const MapCanvas = forwardRef(function MapCanvas({ scene, sizes, ring, win, view, makerOf, isDark, isMobile, boxRef, onPick, onUserMove }, ref) {
+const MapCanvas = forwardRef(function MapCanvas({ scene, sizes, ring, win, isDark, isMobile, boxRef, onPick, onUserMove }, ref) {
   const [viewState, setViewState] = useState(INITIAL_VIEW);
   const tip = useRef(null);
   const pointer = useRef(null); // where the pointer last was over the map: { x, y }
@@ -175,8 +172,7 @@ const MapCanvas = forwardRef(function MapCanvas({ scene, sizes, ring, win, view,
     const out = [];
     if (data.length) {
       out.push(
-        // Every dot in one layer and one draw call, in draw order (by operator,
-        // or by maker in the manufacturer view: a different scene, same shape).
+        // Every operator in one layer and one draw call, in draw order.
         new ScatterplotLayer({
           id: "hotspots",
           data,
@@ -222,7 +218,7 @@ const MapCanvas = forwardRef(function MapCanvas({ scene, sizes, ring, win, view,
           <NavigationControl position={isMobile ? "top-left" : "bottom-right"} showCompass={false} />
         </MapGL>
       </DeckGL>
-      {!isMobile && <HoverTip ref={tip} win={win} view={view} makerOf={makerOf} />}
+      {!isMobile && <HoverTip ref={tip} win={win} />}
     </>
   );
 });
