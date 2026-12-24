@@ -27,7 +27,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { run, BASE, SHARP_DECK, writeManifest } from '../lib.mjs';
+import { run, BASE, MAP_PROBE, SHARP_DECK, writeManifest } from '../lib.mjs';
 import { serveFixture } from '../fixtures/route.mjs';
 
 const OUT = process.env.OUT_DIR ? path.resolve(process.env.OUT_DIR) : fileURLToPath(new URL('../captures/hotspot-manufacturers/', import.meta.url));
@@ -37,18 +37,6 @@ const P = (theme, f) => path.join(OUT, theme, f);
 const EUROPE = [[-10.5, 36], [31, 60.5]]; // [[west, south], [east, north]]
 const MAKER_ROWS = 6;
 
-// Page-side helpers (as in capture/hotspot-map.mjs): reach the deck.gl instance
-// and the MapLibre map through React fibers, to read tile-load state and set
-// the camera through the page's own onViewStateChange, exactly what a drag does.
-const HELPERS = `
-window.__cap = (() => {
-  const fiber = (el) => { if (!el) return null; const k = Object.keys(el).find((k) => k.startsWith('__reactFiber$')); return k ? el[k] : null; };
-  function* hooks(f) { let h = f && f.memoizedState; let n = 0; while (h && typeof h === 'object' && 'next' in h && n++ < 60) { yield h.memoizedState; h = h.next; } }
-  const deck = () => { let f = fiber(document.getElementById('deckgl-overlay')); for (let i = 0; f && i < 25; i++, f = f.return) { for (const s of hooks(f)) { const d = s && s.current && s.current.deck; if (d && d.getViewports) return d; } } return null; };
-  const map = () => { let f = fiber(document.querySelector('.maplibregl-map')); for (let i = 0; f && i < 25; i++, f = f.return) { for (const s of hooks(f)) { if (s && typeof s.getMap === 'function') return s.getMap(); if (s && s.map && typeof s.map.areTilesLoaded === 'function') return s.map; } } return null; };
-  return { deck, map };
-})();`;
-
 await run(async ({ newPage, shoot, shootRect, sleep }) => {
   for (const t of THEMES) fs.mkdirSync(path.join(OUT, t), { recursive: true });
   const shots = {};
@@ -57,7 +45,7 @@ await run(async ({ newPage, shoot, shootRect, sleep }) => {
     const t0 = Date.now();
     let ok = 0;
     while (Date.now() - t0 < 45000) {
-      const s = await page.evaluate(() => { const m = window.__cap.map(); return m ? (m.isStyleLoaded() && m.areTilesLoaded() && m.loaded()) : null; }).catch(() => null);
+      const s = await page.evaluate(() => { const m = window.__map.map(); return m ? (m.isStyleLoaded() && m.areTilesLoaded() && m.loaded()) : null; }).catch(() => null);
       if (s) { if (++ok >= 3) break; } else ok = 0;
       await sleep(300);
     }
@@ -68,7 +56,7 @@ await run(async ({ newPage, shoot, shootRect, sleep }) => {
   // Every dot in, and nothing failed.
   const load = async (page) => {
     if (process.env.FIXTURE) await serveFixture(page, path.resolve(process.env.FIXTURE));
-    await page.addInitScript(HELPERS);
+    await page.addInitScript(MAP_PROBE);
     await page.goto(BASE + ROUTE, { waitUntil: 'domcontentloaded' });
     await page.locator('[data-map-status="ready"], [data-map-status="error"]').waitFor({ timeout: 90000 });
     const txt = await page.locator('body').innerText();
@@ -91,12 +79,7 @@ await run(async ({ newPage, shoot, shootRect, sleep }) => {
   const clip = { x: area.x, y: area.y, width: area.width, height: area.height };
 
   const setView = async (vs) => {
-    await page.evaluate((vs) => {
-      const d = window.__cap.deck();
-      const cur = d.getViewports()[0];
-      const viewState = { longitude: cur.longitude, latitude: cur.latitude, zoom: cur.zoom, pitch: 0, bearing: 0, ...vs, transitionDuration: 0 };
-      d.props.onViewStateChange({ viewState, interactionState: {}, viewId: 'default-view', oldViewState: null });
-    }, vs);
+    await page.evaluate((v) => window.__map.setView(v), vs);
     await sleep(500);
   };
   // Fit a lng/lat box inside the clear map area (Web-Mercator math against deck's 512-px world).

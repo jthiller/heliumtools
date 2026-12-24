@@ -3,9 +3,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const MAP_URL = 'https://api-iot.heliumtools.org/v1/iot/makers/map';
+export const MAP_URL = 'https://api-iot.heliumtools.org/v1/iot/makers/map';
 const HEX_URL = 'https://api-iot.heliumtools.org/v1/gateways/hex/';
-const CORS = { 'access-control-allow-origin': '*' };
+export const CORS = { 'access-control-allow-origin': '*' };
 
 const readBuild = (dir) => ({
   index: JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8')),

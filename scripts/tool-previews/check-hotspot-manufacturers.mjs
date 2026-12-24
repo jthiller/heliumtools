@@ -18,8 +18,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
-import { run, BASE, SHARP_DECK } from './lib.mjs';
-import { serveFixture } from './fixtures/route.mjs';
+import { run, BASE, MAP_PROBE, SHARP_DECK } from './lib.mjs';
+import { CORS, MAP_URL, serveFixture } from './fixtures/route.mjs';
 import { decodeMakersMap } from '../../pages/public/src/lib/iotStatusApi.js';
 import { buildRows, cellAt, slotLookup } from '../../pages/public/src/hotspot-manufacturers/data.js';
 import { COPY } from '../../pages/public/src/hotspot-manufacturers/copy.js';
@@ -33,8 +33,6 @@ if (asked.some((p) => !PARTS.includes(p))) throw new Error(`parts are ${PARTS.jo
 const wants = (part) => !asked.length || asked.includes(part);
 const OUT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'out/hotspot-manufacturers');
 const THEMES = ['light', 'dark'];
-const MAP_API = 'https://api-iot.heliumtools.org/v1/iot/makers/map';
-const CORS = { 'access-control-allow-origin': '*' };
 
 // ---- the fixture, read here independently of the page ----
 const index = JSON.parse(fs.readFileSync(path.join(FIXTURE, 'index.json'), 'utf8'));
@@ -104,15 +102,11 @@ function same(what, got, want) {
 const near = (a, b, by = 1e-3) => ['longitude', 'latitude', 'zoom'].every((k) => Math.abs(a[k] - b[k]) <= by);
 
 // ---- the page, from inside ----
-// The deck.gl and MapLibre instances through React fibers, as capture/lorawan-traffic.mjs.
-const HELPERS = `window.__chk = (() => {
-  const fiber = (el) => el && el[Object.keys(el).find((k) => k.startsWith('__reactFiber$'))];
-  const find = (el, pick) => { for (let f = fiber(el), i = 0; f && i < 25; i++, f = f.return) for (let h = f.memoizedState, n = 0; h && typeof h === 'object' && 'next' in h && n++ < 60; h = h.next) { const hit = pick(h.memoizedState); if (hit) return hit; } return null; };
-  const deck = () => find(document.getElementById('deckgl-overlay'), (s) => { const d = s && s.current && s.current.deck; return d && d.getViewports ? d : null; });
-  const map = () => find(document.querySelector('.maplibregl-map'), (s) => (s && typeof s.getMap === 'function' ? s.getMap() : s && s.map && typeof s.map.areTilesLoaded === 'function' ? s.map : null));
-  const camera = () => { const v = deck().getViewports()[0]; return { longitude: v.longitude, latitude: v.latitude, zoom: v.zoom, pitch: v.pitch, bearing: v.bearing }; };
+// lib.mjs MAP_PROBE, plus where the basemap is and what each layer draws.
+const HELPERS = `${MAP_PROBE}
+window.__chk = (() => {
+  const { deck, map } = window.__map;
   const basemap = () => { const m = map(); const c = m.getCenter(); return { longitude: c.lng, latitude: c.lat, zoom: m.getZoom() }; };
-  const setView = (vs) => deck().props.onViewStateChange({ viewState: { ...camera(), ...vs, transitionDuration: 0 }, interactionState: {}, viewId: 'default-view', oldViewState: null });
   // Per dot layer: its length, how many dots it shows, and the colors of the shown ones.
   const layers = () => deck().props.layers.map(({ id, props: { data, getFillColor } }) => {
     if (!data.attributes) return { id, length: data.length };
@@ -122,7 +116,7 @@ const HELPERS = `window.__chk = (() => {
     for (let i = 0; i < shown.length; i++) if (shown[i]) { n++; if (fill) colors.add(hex(fill.subarray(i * 4, i * 4 + 3))); }
     return { id, length: data.length, shown: n, colors: [...colors].sort() };
   });
-  return { deck, map, camera, basemap, setView, layers };
+  return { ...window.__map, basemap, layers };
 })();`;
 const TOOLTIP = '.pointer-events-none.absolute.z-20';
 
@@ -698,11 +692,11 @@ await run(
         console.log(`\nstates, ${theme}`);
         const T = (what) => `${theme}: ${what}`;
         const retired = await open({ theme, serve: { failFileOnce: true, nextDir: next } });
-        same(T('a retired build is followed to the next'), retired.served.requests, [new URL(MAP_API).pathname, index.files.active[0].url, new URL(MAP_API).pathname, renamed.files.active[0].url]);
+        same(T('a retired build is followed to the next'), retired.served.requests, [new URL(MAP_URL).pathname, index.files.active[0].url, new URL(MAP_URL).pathname, renamed.files.active[0].url]);
         same(T('without an error'), await retired.locator('[role="alert"]').count(), 0);
         await pageDone(retired, `${theme} retired`);
 
-        const loading = await open({ theme, wait: 'file', before: (p) => p.route(`${MAP_API}/**`, () => {}) });
+        const loading = await open({ theme, wait: 'file', before: (p) => p.route(`${MAP_URL}/**`, () => {}) });
         await sleep(400);
         check(T('counts come before the dots'), (await sentence(loading)).includes(COPY.loadingDots) && (await rowCount(loading, makerRow('Bobcat').key)) === makerRow('Bobcat').located);
         await shot(loading, `state-${theme}-loading`);
@@ -711,7 +705,7 @@ await run(
         // A row clicked while the dots are on their way.
         let release;
         const held = new Promise((r) => { release = r; });
-        const early = await open({ theme, wait: 'file', before: (p) => p.route(`${MAP_API}/**`, async (r) => { await held; await r.fallback(); }) });
+        const early = await open({ theme, wait: 'file', before: (p) => p.route(`${MAP_URL}/**`, async (r) => { await held; await r.fallback(); }) });
         await sleep(500);
         const placedAt = await camera(early);
         await early.getByRole('button', { name: COPY.showOthers }).click();
@@ -723,13 +717,13 @@ await run(
         check(T('a row clicked while the dots load does not move the map'), near(placedAt, await camera(early)) && (await layers(early)).length > 1, await camera(early));
         await pageDone(early, `${theme} early click`);
 
-        const none = await open({ theme, wait: 'error', before: (p) => p.route(MAP_API, (r) => r.fulfill({ status: 404, headers: CORS, body: '{"error":"Not found"}' })) });
+        const none = await open({ theme, wait: 'error', before: (p) => p.route(MAP_URL, (r) => r.fulfill({ status: 404, headers: CORS, body: '{"error":"Not found"}' })) });
         check(T('nothing published yet'), (await none.locator('body').innerText()).includes(COPY.unpublished));
         await shot(none, `state-${theme}-unpublished`);
         await pageDone(none, `${theme} unpublished`);
 
         let down = true;
-        const offline = await open({ theme, wait: 'error', before: (p) => p.route(MAP_API, (r) => (down ? r.abort() : r.fallback())) });
+        const offline = await open({ theme, wait: 'error', before: (p) => p.route(MAP_URL, (r) => (down ? r.abort() : r.fallback())) });
         check(T('offline'), (await offline.locator('[role="alert"]').innerText()) === COPY.indexFailed);
         await shot(offline, `state-${theme}-offline`);
         down = false;
@@ -739,7 +733,7 @@ await run(
         await pageDone(offline, `${theme} offline`);
 
         let broken = true;
-        const half = await open({ theme, wait: 'error', before: (p) => p.route(`${MAP_API}/**`, (r) => (broken ? r.fulfill({ status: 500, headers: CORS, body: 'x' }) : r.fallback())) });
+        const half = await open({ theme, wait: 'error', before: (p) => p.route(`${MAP_URL}/**`, (r) => (broken ? r.fulfill({ status: 500, headers: CORS, body: 'x' }) : r.fallback())) });
         check(T('the dots failed, the counts stand'), (await half.locator('[role="alert"]').innerText()) === COPY.dotsFailed && (await rowCount(half, makerRow('Bobcat').key)) === makerRow('Bobcat').located);
         await shot(half, `state-${theme}-no-dots`);
         broken = false;
@@ -747,7 +741,7 @@ await run(
         await half.waitForSelector('[data-map-status="ready"]');
         await pageDone(half, `${theme} no dots`);
 
-        const blind = await open({ theme, search: '?type=full', wait: 'error', before: (p) => p.route(`${MAP_API}/**`, (r) => r.fulfill({ status: 500, headers: CORS, body: 'x' })) });
+        const blind = await open({ theme, search: '?type=full', wait: 'error', before: (p) => p.route(`${MAP_URL}/**`, (r) => r.fulfill({ status: 500, headers: CORS, body: 'x' })) });
         same(T('with a filter and no dots, no count is claimed'), [await blind.locator('[role="alert"]').innerText(), await blind.locator(`[data-maker="${rows[0].key}"]`).getAttribute('aria-label')], [COPY.dotsFailedFiltered, rows[0].name]);
         await shot(blind, `state-${theme}-no-dots-filtered`);
         await pageDone(blind, `${theme} no dots, filtered`);

@@ -21,6 +21,19 @@ const DIST = process.env.DIST ? path.resolve(process.env.DIST) : null;
 // it multiplies by devicePixelRatio, which is emulated.
 export const SHARP_DECK = "Object.defineProperty(ResizeObserverEntry.prototype, 'devicePixelContentBoxSize', { get: () => undefined });";
 
+// Init script for a page with a deck.gl map over MapLibre: window.__map reaches the
+// two instances through React fibers, so a script can read tile-load state and set
+// the camera through the page's own onViewStateChange, exactly what a drag does.
+export const MAP_PROBE = `window.__map = (() => {
+  const fiber = (el) => el && el[Object.keys(el).find((k) => k.startsWith('__reactFiber$'))];
+  const find = (el, pick) => { for (let f = fiber(el), i = 0; f && i < 25; i++, f = f.return) for (let h = f.memoizedState, n = 0; h && typeof h === 'object' && 'next' in h && n++ < 60; h = h.next) { const hit = pick(h.memoizedState); if (hit) return hit; } return null; };
+  const deck = () => find(document.getElementById('deckgl-overlay'), (s) => { const d = s && s.current && s.current.deck; return d && d.getViewports ? d : null; });
+  const map = () => find(document.querySelector('.maplibregl-map'), (s) => (s && typeof s.getMap === 'function' ? s.getMap() : s && s.map && typeof s.map.areTilesLoaded === 'function' ? s.map : null));
+  const camera = () => { const v = deck().getViewports()[0]; return { longitude: v.longitude, latitude: v.latitude, zoom: v.zoom, pitch: v.pitch, bearing: v.bearing }; };
+  const setView = (vs) => deck().props.onViewStateChange({ viewState: { ...camera(), ...vs, transitionDuration: 0 }, interactionState: {}, viewId: 'default-view', oldViewState: null });
+  return { deck, map, camera, setView };
+})();`;
+
 // Public wallets the user supplied for populated states (read-only: they are
 // only looked up or fake-connected, never signed for). Keyed by the state they
 // give a capture, not by owner or place. These are the ONLY wallets a capture
