@@ -15,6 +15,7 @@ import {
   contextDrawable,
   contextShown,
   countDots,
+  countable,
   daysSince,
   defaultCamera,
   dotHash,
@@ -380,6 +381,15 @@ test("network counts are the index's, under each filter it counts", () => {
   assert.equal(sumSlots(everyone.bySlot, ALL), everyone.total);
 });
 
+test("a file is counted the same without its scene", () => {
+  for (const area of [null, areaOfBounds([-1, 51, 1, 52]), areaOfBounds([179, -17, -179, -16])]) {
+    for (const filters of [{ type: "all", traffic: "any" }, { type: "full", traffic: "none" }]) {
+      const count = (from) => countDots(from, flagMask(filters), area, rows.length);
+      assert.deepEqual(count(countable(records, rows)), count(scene));
+    }
+  }
+});
+
 test("a selection splits the shown dots into colored and faded, losing none", () => {
   const flags = flagMask({ type: "all", traffic: "delivered" });
   const on = slotMask(rows, [2, 5]);
@@ -663,7 +673,7 @@ test("a spot's count and its named list agree however the filters move after the
     if (!hits) continue;
     opened++;
     const spot = spotAt(scene, hits, query);
-    const cells = recordsAt(scene, spot.cells).map((list) => joinCell(list, live(LONDON), slotOf));
+    const cells = recordsAt(scene, spot.cells, spot.indices).map((list) => joinCell(list, live(LONDON), slotOf));
     for (const { picks, filters } of states) {
       const on = slotMask(rows, picks);
       const summary = spotSummary(scene, spot.indices, on, flagMask(filters), rows.length);
@@ -681,7 +691,7 @@ test("the file's records and the live rows are joined by order", () => {
   const cells = spotCells(scene, londonIndices());
   assert.equal(cells.length, 1);
   assert.equal(cellAt(cells[0]), LONDON);
-  const [list] = recordsAt(scene, cells);
+  const [list] = recordsAt(scene, cells, londonIndices());
   assert.deepEqual(list.map((r) => rows[r.slot].id), [2, 1, 5], "address order");
   assert.ok(list[0].source < list[1].source && list[1].source < list[2].source);
 
@@ -703,7 +713,7 @@ test("the file's records and the live rows are joined by order", () => {
 });
 
 test("a spot's rows honor the traffic filter only where it is known", () => {
-  const [list] = recordsAt(scene, spotCells(scene, londonIndices()));
+  const [list] = recordsAt(scene, spotCells(scene, londonIndices()), londonIndices());
   const exact = joinCell(list, live(LONDON), slotOf);
   const stale = joinCell(list, live(LONDON).slice(0, 2), slotOf);
   const ids = (cells, picks, filters) => spotRows(cells, slotMask(rows, picks), filters, slotOf).map((r) => r.makerId);

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { fetchHexGateways, retryOnce } from "../lib/iotStatusApi.js";
-import { cellAt, joinCell, recordsAt, slotLookup } from "./data.js";
+import { cellAt, joinCell, recordsAt } from "./data.js";
 
 /** Cells read at once. A spot has ten at most. */
 const CONCURRENCY = 4;
@@ -12,19 +12,18 @@ const IDLE = { id: null, attempt: 0, cells: null };
  * spot), "far" (too many places: nothing is requested), "loading" or "ready".
  * Each cell is { h3, lng, lat, rows, exact, truncated, error }; one that failed
  * has `error` and no rows, and the others still list theirs. Filters don't
- * refetch. A new spot, a close, a retry or an unmount cancels what is in flight.
+ * refetch. `slotOf` is slotLookup's table. A new spot, a close, a retry or an unmount cancels what is in flight.
  */
-export default function useSpotRows(spot, scene, rows) {
+export default function useSpotRows(spot, scene, slotOf) {
   const [done, setDone] = useState(IDLE);
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
-  const slotOf = useMemo(() => slotLookup(rows), [rows]);
 
   useEffect(() => {
     if (!spot?.cells || !scene) return undefined;
     const controller = new AbortController();
     const { signal } = controller;
-    const records = recordsAt(scene, spot.cells);
+    const records = recordsAt(scene, spot.cells, spot.indices);
     const cells = new Array(spot.cells.length);
     let next = 0;
     const worker = async () => {

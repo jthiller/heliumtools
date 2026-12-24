@@ -473,6 +473,17 @@ export function countDots(scene, flagOn, area, rowCount) {
   return { bySlot, total };
 }
 
+/** A file's records as countDots reads them, for a count with no map to draw: a scene without its draw order. */
+export function countable({ length, lng, lat, maker, flags }, rows) {
+  const slotOf = slotLookup(rows);
+  const position = new Float64Array(length * 2);
+  for (let i = 0; i < length; i++) {
+    position[i * 2] = lng[i] / 1e5;
+    position[i * 2 + 1] = lat[i] / 1e5;
+  }
+  return { length, position: { value: position, size: 2 }, slot: maker.map((id) => slotOf[id]), flags };
+}
+
 /** The counts of the slots that are on, summed. */
 export const sumSlots = (bySlot, slotOn) => bySlot.reduce((n, c, slot) => n + (slotOn[slot] ? c : 0), 0);
 
@@ -609,11 +620,14 @@ export function spotSummary(scene, indices, slotOn, flagOn, rowCount) {
   return { total, bySlot };
 }
 
-/** Every record of each cell, shown or not, as [{ source, slot, flags }] in file order, which is address order. */
-export function recordsAt(scene, cells) {
+/**
+ * Every record of each cell, shown or not, as [{ source, slot, flags }] in file
+ * order, which is address order. `indices` is every dot at those cells: a spot's own.
+ */
+export function recordsAt(scene, cells, indices) {
   const out = cells.map(() => []);
   const at = scene.position.value;
-  for (let i = 0; i < scene.length; i++) {
+  for (const i of indices) {
     for (let c = 0; c < cells.length; c++) {
       if (at[i * 2] === cells[c].lng && at[i * 2 + 1] === cells[c].lat) {
         out[c].push({ source: scene.source[i], slot: scene.slot[i], flags: scene.flags[i] });

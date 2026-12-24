@@ -1,6 +1,6 @@
 import { fetchMakersMapIndex } from "../lib/iotStatusApi.js";
 import { capListField } from "../webmcp/helpers.js";
-import { NO_TRAFFIC_DATA, TRAFFICS, TYPES, SCOPES, areaOfBounds, buildRows, buildScene, countDots, flagMask, writeUrlState } from "./data.js";
+import { NO_TRAFFIC_DATA, TRAFFICS, TYPES, SCOPES, areaOfBounds, buildRows, countDots, countable, flagMask, writeUrlState } from "./data.js";
 import { loadMakersMap } from "./load.js";
 
 /** Manufacturers returned by one call. */
@@ -145,7 +145,7 @@ export function makeManufacturerTools({ showManufacturers }) {
         });
         if (traffic !== TRAFFICS[0] && !index.traffic) throw new Error(NO_TRAFFIC_DATA);
         const rows = buildRows(index);
-        const { bySlot, total } = countDots(buildScene(records, rows), flagMask({ type, traffic }), areaOfBounds(area), rows.length);
+        const { bySlot, total } = countDots(countable(records, rows), flagMask({ type, traffic }), areaOfBounds(area), rows.length);
         const manufacturers = rows
           .filter((r) => bySlot[r.slot] > 0)
           .map((r) => ({ ...named(r), hotspots: bySlot[r.slot], share: Number((bySlot[r.slot] / total).toFixed(4)) }))

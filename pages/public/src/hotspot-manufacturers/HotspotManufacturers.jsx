@@ -114,6 +114,7 @@ export default function HotspotManufacturers() {
   // Each step depends only on what is listed, so a filter rebuilds one small
   // array per scene, never positions, order or colors.
   const rows = useMemo(() => (index ? buildRows(index) : NO_ROWS), [index]);
+  const slotOf = useMemo(() => slotLookup(rows), [rows]);
   const picked = useMemo(() => {
     const fitted = fitPicks(storedPicked?.picks ?? seed.picks, rows);
     return storedPicked && fitted.length === storedPicked.picks.length ? storedPicked : nextPicked(storedPicked, fitted, rows);
@@ -239,17 +240,17 @@ export default function HotspotManufacturers() {
     return found.total ? found : null;
   }, [spot, scene, slotOn, flagOn, rows]);
   const shownSpot = summary ? spot : null;
-  const spotNames = useSpotRows(shownSpot, scene, rows);
+  const spotNames = useSpotRows(shownSpot, scene, slotOf);
   const names = useMemo(() => {
     const cells = spotNames.cells ?? [];
     const failed = cells.filter((c) => c.error).length;
     return {
       status: spotNames.status,
-      rows: spotRows(cells, slotOn, { type, traffic }, slotLookup(rows)),
+      rows: spotRows(cells, slotOn, { type, traffic }, slotOf),
       failed: failed === 0 ? null : failed === cells.length ? "all" : "some",
       note: spotNote(cells, traffic),
     };
-  }, [spotNames.cells, spotNames.status, slotOn, type, traffic, rows]);
+  }, [spotNames.cells, spotNames.status, slotOn, type, traffic, slotOf]);
 
   const onSpotZoom = useCallback(() => {
     const { spot: at } = live.current;
