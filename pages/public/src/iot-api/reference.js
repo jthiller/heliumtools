@@ -132,22 +132,26 @@ export const GROUPS = [
       },
       {
         id: "makers-map",
-        answers: { 404: "No manufacturer map is published right now." },
+        answers: {
+          404: "No manufacturer map is published right now.",
+          503: "The service can't tell right now whether a map is published. Try again.",
+        },
         path: "/v1/iot/makers/map",
         title: "Active Hotspots by manufacturer",
         use: "One day's active Hotspots counted per manufacturer, and the file that places every one of them on a map.",
         params: [],
         notes: [
-          "day is the UTC day the connections happened on. A Hotspot is counted when it connected to a Helium packet router during that day. Built once a day, after the day's connectivity feed lands.",
+          "day is the UTC day the connections happened on. A Hotspot is counted when it connected to a Helium packet router during that day.",
+          "Updated about daily. Usually two builds land each night: one when the day's connectivity feed arrives, one when the LoRaWAN traffic build publishes. Both can describe the same day, so tell builds apart by buildId, not by day.",
           "A manufacturer is a maker: the on-chain collection a Hotspot was issued into. That can be the company that built it, a distributor or a program.",
           "known = located + nullIsland + unlocated. The active counts over makers[] plus unresolved add up to known, and the located counts add up to totals.located, which is also the number of records in the files.",
           "dataOnly and withTraffic count among the located Hotspots, so they match the flags in the file.",
           "traffic is null when the day's traffic could not be matched exactly. Every withTraffic is then null, and no record carries the traffic flag.",
-          "Load the files named in files.active, all of them. There is one today and there can be more. A file's content never changes, so it can be cached for good. A replaced build's files are removed after a while and then answer 404: read this index again and use the new URL.",
+          "Load the files named in files.active, all of them. There is one today and there can be more. A file's content never changes, so it can be cached for good, and it answers 304 to If-None-Match. A replaced build's files are removed after a while and then answer 404: read this index again, bypassing caches, and use the new URL.",
           "A file is binary, served gzip-compressed, little-endian once decompressed: the four bytes HMM1, a 32-bit record count N, then longitude (4N bytes), latitude (4N bytes), maker id (2N bytes) and flags (N bytes). That is 8 + 11N bytes.",
           "Longitude and latitude are degrees times 100,000 as 32-bit integers, each stored as the difference from the record before (wrapping at 32 bits) and split into byte planes: the N lowest bytes first, then the N next, up to the N highest. Maker ids are 16-bit in two byte planes, not differences, and 0 means no maker on record.",
           "In flags, bit 0 is a data-only Hotspot and bit 1 one that delivered packets in the traffic window. Ignore the other bits.",
-          "Records carry no address or name. They are sorted by H3 resolution 12 cell, then by address, and a coordinate is its cell's center: latLngToCell(lat, lng, 12) gives the cell back, and /v1/gateways/hex/{h3Index} lists the Hotspots in it.",
+          "Records carry no address or name. They are sorted by H3 resolution 12 cell, then by address, and a coordinate is its cell's center: latLngToCell(lat, lng, 12) gives the cell back, and /v1/gateways/hex/{h3Index} lists the Hotspots in it. This holds for locations asserted at resolution 12, which is how they are asserted. A coarser one is still drawn at its stored coordinates, but the cell computed from them is not the asserted one.",
         ],
         returns: "An object.",
         fields: [
@@ -566,11 +570,11 @@ export const BASICS = [
 export const STATUS_CODES = [
   ["200", "Success. Lookups that find nothing answer 200 with an empty array."],
   ["204", "An empty map tile, or a CORS preflight."],
-  ["304", "GeoJSON not modified (If-None-Match)."],
+  ["304", "GeoJSON or manufacturer map file not modified (If-None-Match)."],
   ["404", "Unknown Hotspot, or a layer that is not published."],
   ["401", "Bad API key, if keys are ever enforced."],
   ["500", "Transient. Retry."],
-  ["503", "Tile storage unavailable. Carries Retry-After."],
+  ["503", "Tile storage unavailable (carries Retry-After), or the manufacturer map's state can't be read. Retry."],
 ];
 
 /** How the data moves, which explains most of the fields above. */
@@ -587,7 +591,7 @@ export const CADENCE = [
     "Once",
     "Read from chain once per Hotspot by the hourly sync; a Hotspot's maker never changes after it is issued. One the service could not resolve is looked at again after 30 days. The traffic index and GeoJSON pick makers up with the next nightly build.",
   ],
-  ["Hotspots by manufacturer", "Daily", "Built after the day's connectivity feed lands. day names the UTC day it describes."],
+  ["Hotspots by manufacturer", "Daily", "Usually built twice a night: when the day's connectivity feed arrives, and when the LoRaWAN traffic build publishes. day names the UTC day it describes."],
   ["Density tiles", "Daily", "Rebuilt from the day's active Hotspots."],
   ["Modeled coverage", "Daily", "A Hotspot is re-modeled only when its location, antenna gain or elevation changes."],
   ["LoRaWAN traffic", "Daily", "From the previous UTC day's packet reports. Windows end on a data day (YYYY-MM-DD)."],

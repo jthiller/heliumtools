@@ -23,6 +23,17 @@ test("every endpoint has a unique id, a renderer key and its own content", () =>
   }
 });
 
+test("the manufacturer map's answers and limits are the API's", () => {
+  const map = byId("makers-map");
+  const codes = Object.fromEntries(STATUS_CODES);
+  assert.deepEqual(Object.keys(map.answers), ["404", "503"]);
+  assert.match(codes[503], /manufacturer map/);
+  assert.match(codes[304], /manufacturer map file/);
+  const notes = map.notes.join(" ");
+  assert.match(notes, /two builds land each night/);
+  assert.match(notes, /asserted at resolution 12/);
+});
+
 test("buildPath fills path parameters and adds only non-empty query ones", () => {
   assert.equal(buildPath(byId("search"), { name: "happy stone" }), "/v1/gateways?name=happy+stone");
   assert.equal(buildPath(byId("search"), { name: "  " }), "/v1/gateways");
