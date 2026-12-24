@@ -346,8 +346,8 @@ function Row({ rowKey, name, note, color, count, total, networkCount, networkTot
  * The manufacturers: the scope, the split, and one row each. Clicking a row
  * isolates its dots. `counts` ({ bySlot, total }, null while not known) is for the
  * scope on show and `networkCounts` for the whole network, both under the same
- * type and traffic. `state` is "loading", "failed" (the dots; the counts stand) or
- * "ready". `listClassName` gives the list a floor and its own scroller; without it
+ * type and traffic. `state` is "loading", "failed" (the dots; the counts stand
+ * unless a filter is set) or "ready". `listClassName` gives the list a floor and its own scroller; without it
  * the rows sit in the page's flow (the phone's sheet).
  */
 export function ManufacturerPanel({
@@ -477,7 +477,7 @@ export function ManufacturerPanel({
         </div>
         {state === "failed" && (
           <div className="mt-2.5 space-y-2">
-            <ErrorBox>{COPY.dotsFailed}</ErrorBox>
+            <ErrorBox>{counts ? COPY.dotsFailed : COPY.dotsFailedFiltered}</ErrorBox>
             <PrimaryButton onClick={onRetry}>{COPY.tryAgain}</PrimaryButton>
           </div>
         )}
@@ -675,9 +675,7 @@ export function SpotCard({ day, onClose, ...body }) {
     <section data-spot aria-label={title} className="pointer-events-auto flex max-h-full min-h-0 flex-col overflow-hidden rounded-xl bg-surface-raised shadow-soft">
       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border-muted px-4 py-2.5">
         <div>
-          <h2 aria-live="polite" className="text-sm font-semibold text-content">
-            {title}
-          </h2>
+          <h2 className="text-sm font-semibold text-content">{title}</h2>
           <p className="text-[11px] text-content-secondary">{COPY.spotDay(day)}</p>
         </div>
         <button
@@ -743,5 +741,30 @@ export function ZoomControl({ onZoomIn, onZoomOut, isMobile }) {
         <MinusIcon className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
       </button>
     </div>
+  );
+}
+
+/**
+ * The basemap's credits, beside the map and not in it: MapLibre's own control
+ * lies under deck.gl's canvas, where dots cover it and its links can't be clicked.
+ * At the top on phones, where the sheet would cover it.
+ */
+export function MapCredits({ isMobile }) {
+  return (
+    <p
+      className={`absolute right-0 z-[5] flex gap-1.5 whitespace-nowrap bg-surface-raised px-1.5 py-0.5 text-[11px] leading-4 text-content-secondary ${
+        isMobile ? "top-0 rounded-bl-md" : "bottom-0 rounded-tl-md"
+      }`}
+    >
+      {COPY.credits.map(({ before, link, href, after }) => (
+        <span key={link}>
+          {before}
+          <a href={href} target="_blank" rel="noopener noreferrer" className={`rounded !text-content-secondary underline-offset-2 hover:underline ${FOCUS}`}>
+            {link}
+          </a>
+          {after}
+        </span>
+      ))}
+    </p>
   );
 }

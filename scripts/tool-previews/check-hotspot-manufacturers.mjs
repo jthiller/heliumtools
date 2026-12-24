@@ -182,6 +182,34 @@ await run(
       same(`${name}: no page error`, page.problems, []);
       await page.context().close();
     };
+    /** The basemap's credits, over the densest dots there are: on top, legible, and each link opens. */
+    async function creditsWork(page, T, name) {
+      const box = await mapBox(page);
+      const credits = page.locator('p', { hasText: 'OpenStreetMap contributors' });
+      const area = await credits.boundingBox();
+      // Paris under the credits.
+      const scale = TILE * 2 ** 9;
+      const [dx, dy] = [area.x + area.width / 2 - box.x - box.width / 2, area.y + area.height / 2 - box.y - box.height / 2];
+      const wy = mercator(48.85) - dy / scale;
+      await setView(page, { longitude: 2.35 - (dx / scale) * 360, latitude: (Math.atan(Math.sinh(Math.PI * (1 - 2 * wy))) * 180) / Math.PI, zoom: 9 });
+      await settle(page);
+      const x = Math.max(0, area.x - 160);
+      const y = Math.max(0, area.y - 60);
+      await page.screenshot({ path: path.join(OUT, `${name}.png`), clip: { x, y, width: Math.min(area.x + area.width - x, 460), height: area.height + 120 - Math.max(0, y + area.height + 120 - page.viewportSize().height) } });
+      await page.context().route(/openstreetmap\.org|carto\.com\/about/, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: 'ok' }));
+      const opened = [];
+      for (const { href, link } of COPY.credits) {
+        const at = await credits.getByRole('link', { name: link }).boundingBox();
+        const popup = page.waitForEvent('popup', { timeout: 5000 }).catch(() => null);
+        await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+        const tab = await popup;
+        await tab?.waitForURL(href, { timeout: 5000 }).catch(() => {});
+        opened.push(tab?.url() ?? null);
+        await tab?.close();
+      }
+      same(T('the credits are on top of the dots and their links open'), opened, COPY.credits.map((c) => c.href));
+      same(T('and a click on them is not one on the map'), await page.locator('[data-spot]').count(), 0);
+    }
     const radio = (page, name) => page.getByRole('radio', { name, exact: true });
 
     // ================================================================ desktop
@@ -231,7 +259,7 @@ await run(
         for (const r of others.slice(1, 6)) lent.push(await swatch(page, r.key));
         same(T('four accents, then the gray'), lent, [...ACCENTS.map((a) => a[theme]), OTHER[theme]]);
         await toggle(page, others[2].key);
-        same(T('dropping one moves no other color'), [await swatch(page, others[1].key), await swatch(page, others[3].key)], [ACCENTS[0][theme], ACCENTS[2][theme]]);
+        same(T('dropping one moves no other color'), [await swatch(page, others[1].key), await swatch(page, others[3].key), await swatch(page, others[5].key)], [ACCENTS[0][theme], ACCENTS[2][theme], OTHER[theme]]);
         await shot(page, `desktop-${theme}-members`);
         await page.getByRole('button', { name: COPY.showAll, exact: true }).click();
         check(T('picking never moved the map'), near(await camera(page), start));
@@ -341,6 +369,28 @@ await run(
         await page.getByRole('button', { name: COPY.zoomOut }).click();
         await page.waitForTimeout(600);
         same(T('the zoom buttons zoom'), [zoomedIn, (await camera(page)).zoom].map((z) => Math.round(z * 100) / 100), [5, 4]);
+        for (const [name, gap, want] of [[COPY.zoomIn, 60, 8], [COPY.zoomOut, 110, 4]]) {
+          const b = await page.getByRole('button', { name }).boundingBox();
+          for (let i = 0; i < 4; i++) {
+            await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+            await sleep(gap);
+          }
+          await sleep(500);
+          same(T(`four quick clicks on ${name} are four levels`), Math.round((await camera(page)).zoom * 100) / 100, want);
+        }
+        // A drag in between ends the buttons' own count.
+        await page.getByRole('button', { name: COPY.zoomIn }).click();
+        await page.mouse.move(900, 500);
+        await page.mouse.down();
+        await page.mouse.move(1000, 540, { steps: 4 });
+        await page.mouse.up();
+        await sleep(600);
+        const dragged = await camera(page);
+        await page.getByRole('button', { name: COPY.zoomIn }).click();
+        await sleep(500);
+        check(T('a zoom after a drag starts from where the drag left the map'), near({ ...dragged, zoom: dragged.zoom + 1 }, await camera(page)), [dragged, await camera(page)]);
+
+        await creditsWork(page, T, `desktop-${theme}-credits`);
         const apart = [];
         for (const view of [{ latitude: 84, zoom: 0.5 }, { latitude: -84, zoom: 0.5 }, { latitude: 80, zoom: 2 }, { latitude: 40, zoom: 9 }]) {
           await setView(page, { longitude: 12, ...view });
@@ -395,6 +445,25 @@ await run(
       same('without claiming a place', new URL(framed.url()).search, `?makers=${others[2].key}`);
       await pageDone(framed, 'framed');
 
+      // A window this short has a farthest zoom below 0.5.
+      const far = await open();
+      same('the tab says what the page is', await far.title(), COPY.title);
+      await far.setViewportSize({ width: 1280, height: 720 });
+      await sleep(300);
+      await far.mouse.move(900, 400);
+      for (let i = 0; i < 30; i++) await far.mouse.wheel(0, 400);
+      await far.mouse.down();
+      await far.mouse.move(700, 400, { steps: 5 });
+      await far.mouse.up();
+      await sleep(1800);
+      const [farAt, farSearch] = [await camera(far), new URL(far.url()).search];
+      check('zoomed all the way out, below 0.5', farAt.zoom < 0.5 && farSearch.includes('at='), farSearch);
+      await far.reload();
+      await far.waitForSelector('[data-map-status="ready"]');
+      await settle(far);
+      check('and a reload keeps the view', near(farAt, await camera(far), 1e-2) && new URL(far.url()).search === farSearch, await camera(far));
+      await pageDone(far, 'zoomed out');
+
       // ---- the keyboard ----
       console.log('\nkeyboard');
       const kb = await open();
@@ -403,7 +472,7 @@ await run(
       await kb.evaluate(() => document.activeElement.blur());
       const expected = await kb.evaluate(() => {
         const root = document.querySelector('[data-map-status]');
-        const able = [...root.querySelectorAll('a[href], button, input, summary, [tabindex="0"]')].filter((el) => el.tabIndex >= 0 && !el.disabled && el.checkVisibility() && !el.closest('.maplibregl-ctrl') && !(el.closest('details:not([open])') && el.tagName !== 'SUMMARY'));
+        const able = [...root.querySelectorAll('a[href], button, input, summary, [tabindex="0"]')].filter((el) => el.tabIndex >= 0 && !el.disabled && el.checkVisibility() && !(el.closest('details:not([open])') && el.tagName !== 'SUMMARY'));
         able.forEach((el, i) => { el.dataset.tab = i; });
         return able.map((el) => (el.getAttribute('aria-label') || el.innerText || el.tagName).slice(0, 40));
       });
@@ -445,6 +514,24 @@ await run(
       const instant = await camera(still);
       await sleep(900);
       check('under reduced motion a fit is instant', near(instant, await camera(still)) && !near(instant, start0));
+      const box = await mapBox(still);
+      for (const [what, act] of [
+        ['an arrow key', () => still.keyboard.press('ArrowRight')],
+        ['the + key', () => still.keyboard.press('=')],
+        ['a double-click', () => still.mouse.dblclick(box.x + 900, box.y + 60)],
+      ]) {
+        await still.locator('#deckgl-wrapper').focus();
+        await still.evaluate(() => {
+          const seen = new Set();
+          window.__seen = seen;
+          const until = performance.now() + 900;
+          const look = () => { seen.add(JSON.stringify(window.__chk.camera())); if (performance.now() < until) requestAnimationFrame(look); };
+          look();
+        });
+        await act();
+        await sleep(1000);
+        same(`and so is ${what}: one camera before, one after`, await still.evaluate(() => window.__seen.size), 2);
+      }
       await pageDone(still, 'reduced motion');
     }
 
@@ -488,6 +575,8 @@ await run(
         const T = (what) => `${theme}: ${what}`;
         const title = async () => firstNumber(await card.locator('h2').innerText());
 
+        const spoken = page.locator('[data-spot-status][role="status"]');
+        const quiet = await spoken.evaluate((el) => { el.dataset.kept = 'kept'; return [el.textContent, el.dataset.kept]; });
         await setView(page, { longitude: -0.12, latitude: 51.5, zoom: 4 });
         await page.mouse.click(...center);
         await sleep(400);
@@ -496,9 +585,14 @@ await run(
         check(T('and offers to zoom in'), text.includes(COPY.spotFar));
         same(T('with no request'), page.hex.length, 0);
         await shot(page, `spot-${theme}-dense`);
-        await card.getByRole('button', { name: COPY.zoomIn }).click();
+        same(T('announced in a region that was there before the click'), [quiet, await spoken.innerText(), await page.locator('[data-spot] [aria-live]').count()], [['', 'kept'], await card.locator('h2').innerText(), 0]);
+        same(T('the same region'), await spoken.getAttribute('data-kept'), 'kept');
+        await card.getByRole('button', { name: COPY.zoomIn }).focus();
+        await page.keyboard.press('Enter');
+        const focusOn = () => page.evaluate(() => document.activeElement.id || document.activeElement.getAttribute('aria-label') || document.activeElement.tagName);
         await sleep(1200);
         same(T('which goes three levels closer'), Math.round((await camera(page)).zoom * 10) / 10, 7);
+        same(T('and hands the focus to the map'), await focusOn(), 'deckgl-wrapper');
 
         const here = { longitude: lngOf(crowd[0]), latitude: latOf(crowd[0]) };
         await setView(page, { ...here, zoom: 18 });
@@ -508,6 +602,37 @@ await run(
         check(T('a street click names its Hotspots'), under >= crowd.length && (await names()).length === Math.min(60, under), [under, (await names()).length]);
         check(T('and an exact list needs no note'), !/can differ|with and without/.test(await card.innerText()));
         await shot(page, `spot-${theme}-named`);
+
+        // Escape belongs to the search while it has the focus, then closes the card.
+        const search = page.getByRole('searchbox', { name: COPY.search });
+        await search.fill('neb');
+        await search.press('Escape');
+        same(T('Escape in the search leaves the card and the focus'), [await card.count(), await focusOn()], [1, COPY.search]);
+        await search.fill('');
+        await card.getByRole('button', { name: COPY.close }).focus();
+        await page.keyboard.press('Escape');
+        same(T('Escape on the card closes it and hands the focus to the map'), [await card.count(), await focusOn()], [0, 'deckgl-wrapper']);
+
+        // The card stays right as the picks and filters around it change: its
+        // title, its split and its list are the same Hotspots.
+        const crowdAll = crowd.map((i) => rows[slotOf[dots.maker[i]]]);
+        const lonely = crowdAll.find((r) => r.group === 'colored' && crowdAll.filter((o) => o === r).length < crowdAll.length);
+        const agree = async () => {
+          const split = await card.locator('ul').first().locator('li').evaluateAll((els) => els.filter((el) => !el.querySelector('a')).map((el) => Number(el.querySelectorAll('span')[2].textContent.replace(/,/g, ''))));
+          return { title: await title(), names: (await names()).length, split: split.length ? split.reduce((a, b) => a + b, 0) : null };
+        };
+        await toggle(page, lonely.key);
+        await page.mouse.click(...center);
+        await card.locator('a').first().waitFor();
+        const alone = await agree();
+        const own = crowdAll.filter((r) => r === lonely).length;
+        same(T(`a spot clicked with only ${lonely.name} picked`), [alone.title, alone.names], [own, own]);
+        await page.getByRole('button', { name: COPY.showAll, exact: true }).click();
+        await sleep(300);
+        const wide = await agree();
+        same(T('after Show all, its title, split and list are every Hotspot there'), wide, { title: crowd.length, names: crowd.length, split: crowd.length });
+        same(T('and the live region says so'), await spoken.innerText(), COPY.spotTitle(crowd.length));
+        await shot(page, `spot-${theme}-widened`);
 
         // Two quick clicks: the first place's answer arrives last.
         const slow = cellAt({ lng: here.longitude, lat: here.latitude });
@@ -583,6 +708,21 @@ await run(
         await shot(loading, `state-${theme}-loading`);
         await pageDone(loading, `${theme} loading`);
 
+        // A row clicked while the dots are on their way.
+        let release;
+        const held = new Promise((r) => { release = r; });
+        const early = await open({ theme, wait: 'file', before: (p) => p.route(`${MAP_API}/**`, async (r) => { await held; await r.fallback(); }) });
+        await sleep(500);
+        const placedAt = await camera(early);
+        await early.getByRole('button', { name: COPY.showOthers }).click();
+        await toggle(early, others[2].key);
+        release();
+        await early.waitForSelector('[data-map-status="ready"]');
+        await settle(early);
+        await sleep(700);
+        check(T('a row clicked while the dots load does not move the map'), near(placedAt, await camera(early)) && (await layers(early)).length > 1, await camera(early));
+        await pageDone(early, `${theme} early click`);
+
         const none = await open({ theme, wait: 'error', before: (p) => p.route(MAP_API, (r) => r.fulfill({ status: 404, headers: CORS, body: '{"error":"Not found"}' })) });
         check(T('nothing published yet'), (await none.locator('body').innerText()).includes(COPY.unpublished));
         await shot(none, `state-${theme}-unpublished`);
@@ -606,6 +746,11 @@ await run(
         await half.getByRole('button', { name: COPY.tryAgain }).click();
         await half.waitForSelector('[data-map-status="ready"]');
         await pageDone(half, `${theme} no dots`);
+
+        const blind = await open({ theme, search: '?type=full', wait: 'error', before: (p) => p.route(`${MAP_API}/**`, (r) => r.fulfill({ status: 500, headers: CORS, body: 'x' })) });
+        same(T('with a filter and no dots, no count is claimed'), [await blind.locator('[role="alert"]').innerText(), await blind.locator(`[data-maker="${rows[0].key}"]`).getAttribute('aria-label')], [COPY.dotsFailedFiltered, rows[0].name]);
+        await shot(blind, `state-${theme}-no-dots-filtered`);
+        await pageDone(blind, `${theme} no dots, filtered`);
 
         const plain = await open({ theme, fixture: quiet, search: '?traffic=delivered' });
         await plain.getByRole('button', { name: COPY.showFilters }).click();
@@ -690,9 +835,11 @@ await run(
         await shot(page, `phone-${theme}-spot`);
         const back = page.getByRole('button', { name: COPY.backToManufacturers, exact: true });
         check(T('a tapped spot takes the focus to its back button'), await back.evaluate((el) => el === document.activeElement));
-        await back.tap();
+        await back.press('Enter');
         await sleep(200);
         same(T('and back returns to the list'), [await page.locator('[data-spot]').count(), await page.locator('[data-maker]').first().isVisible()], [0, true]);
+        same(T('with the focus on the sheet'), await page.evaluate(() => document.activeElement.getAttribute('aria-label')), COPY.sheet.collapse);
+        await creditsWork(page, T, `phone-${theme}-credits`);
         const smallTargets = await page.evaluate(() => [...document.querySelectorAll('[data-maker], [aria-label="Zoom in"]')].filter((el) => el.checkVisibility() && el.getBoundingClientRect().height < 44).length);
         same(T('rows and zoom buttons are 44 px'), smallTargets, 0);
         await pageDone(page, `${theme} phone`);

@@ -80,6 +80,14 @@ export default function HotspotManufacturers() {
   const isMobile = useMediaQuery("(max-width: 767px)");
   const { status, error, index, records, reload } = useMakersMap();
 
+  useEffect(() => {
+    const before = document.title;
+    document.title = COPY.title;
+    return () => {
+      document.title = before;
+    };
+  }, []);
+
   // Filters, picks and camera: seeded once from the URL, written back below.
   const [seed] = useState(() => readUrlState(new URLSearchParams(window.location.search)));
   const [type, setType] = useState(seed.type);
@@ -97,6 +105,7 @@ export default function HotspotManufacturers() {
   const boxRef = useRef(null);
   const sidebarRef = useRef(null);
   const sheetRef = useRef(null);
+  const handleRef = useRef(null); // the phone sheet's handle
   const mapRef = useRef(null);
   const { layout, read: readInsets } = useMapInsets(boxRef, sidebarRef, sheetRef, isMobile);
   const [initialCamera, setInitialCamera] = useState(null);
@@ -133,13 +142,14 @@ export default function HotspotManufacturers() {
 
   // ---- counts ----
   // Picks never change them. Before the dots, and when they failed, the index's
-  // own counts stand in: exact with no filter set, unknown with one.
+  // own counts stand in: exact with no filter set. With one there are none,
+  // rather than counts that ignore the filter the page states.
   const scope = scene ? askedScope : SCOPES[0];
   const networkCounts = useMemo(() => {
     if (scene) return countDots(scene, flagOn, null, rows.length);
-    if (!index || (filtered && status !== "error")) return null;
+    if (!index || filtered) return null;
     return { bySlot: Uint32Array.from(rows, (r) => r.located), total: index.totals.located };
-  }, [scene, flagOn, rows, index, filtered, status]);
+  }, [scene, flagOn, rows, index, filtered]);
   const viewCounts = useMemo(() => {
     if (scope !== "view") return null;
     const area = camera && layout && visibleArea(camera, layout);
@@ -176,12 +186,13 @@ export default function HotspotManufacturers() {
   const onFit = useCallback(() => setPlaced(frame()), [frame]);
 
   // A link that names manufacturers but no place opens on their dots, once,
-  // unless the user has already moved the map.
+  // unless the user has already moved the map or clicked a row: a click never
+  // moves the map, whether or not the dots are in yet.
   const framed = useRef(false);
   useEffect(() => {
     if (!scene || framed.current) return;
     framed.current = true;
-    if (!placed && live.current.picked.picks.length) frame();
+    if (!placed && storedPicked === null && picks.length) frame();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scene, frame]);
 
@@ -210,15 +221,18 @@ export default function HotspotManufacturers() {
     setSpot({ id: ++spotId.current, ...spotAt(s, indices, query) });
     setSheetOpen(true);
   }, []);
+  // Whatever had the focus in the card goes with it: hand it to the map, or on a
+  // phone to the sheet the spot gives way to.
   const closeSpot = useCallback(() => {
     setSpot(null);
-    if (!live.current.isMobile) mapRef.current?.focus();
+    if (live.current.isMobile) handleRef.current?.focus({ preventScroll: true });
+    else mapRef.current?.focus();
   }, []);
   // New dots make the clicked ones meaningless.
   useEffect(() => setSpot(null), [scene]);
 
-  // The count under the click follows the filters; with none left there is no
-  // card and no ring until they widen again.
+  // The count under the click follows the filters, as the names do, narrower or
+  // wider; with none left there is no card and no ring until they widen again.
   const summary = useMemo(() => {
     if (!spot || !scene) return null;
     const found = spotSummary(scene, spot.indices, slotOn, flagOn, rows.length);
@@ -245,12 +259,14 @@ export default function HotspotManufacturers() {
     setSheetOpen(false); // the sheet would cover the place it zooms to
     const insets = readInsets();
     mapRef.current?.setCamera(spotCamera(at, mapRef.current.camera(), insets));
+    mapRef.current?.focus();
   }, [readInsets]);
 
   const spotShown = shownSpot !== null;
   useEffect(() => {
     if (!spotShown) return undefined;
-    const onKey = (e) => e.key === "Escape" && closeSpot();
+    // In a field, Escape is the field's: it clears the search.
+    const onKey = (e) => e.key === "Escape" && !e.target.closest?.("input") && closeSpot();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [spotShown, closeSpot]);
@@ -354,13 +370,13 @@ export default function HotspotManufacturers() {
 
       <div
         ref={boxRef}
-        // The basemap's credits come as black on white whatever the theme.
-        className="relative flex-1 overflow-hidden dark:[&_.maplibregl-ctrl-attrib-button]:invert dark:[&_.maplibregl-ctrl-attrib]:!bg-surface-raised dark:[&_.maplibregl-ctrl-attrib]:!text-content-secondary dark:[&_.maplibregl-ctrl-attrib_a]:!text-content-secondary"
+        className="relative flex-1 overflow-hidden"
       >
         {isMobile ? (
           // Phones: one bottom sheet for everything.
           <div ref={sheetRef} className="absolute bottom-0 left-0 right-0 z-10 rounded-t-2xl bg-surface-raised shadow-[0_-4px_20px_rgba(0,0,0,0.08)]">
             <button
+              ref={handleRef}
               type="button"
               onClick={() => setSheetOpen((v) => !v)}
               aria-label={sheetOpen ? COPY.sheet.collapse : COPY.sheet.expand}
@@ -389,9 +405,7 @@ export default function HotspotManufacturers() {
                     {COPY.backToManufacturers}
                   </button>
                   <div className="text-right">
-                    <h2 aria-live="polite" className="text-sm font-semibold text-content">
-                      {COPY.spotTitle(summary.total)}
-                    </h2>
+                    <h2 className="text-sm font-semibold text-content">{COPY.spotTitle(summary.total)}</h2>
                     <p className="text-[11px] text-content-secondary">{COPY.spotDay(index.day)}</p>
                   </div>
                 </div>
@@ -463,6 +477,13 @@ export default function HotspotManufacturers() {
             onUserMove={onUserMove}
           />
         )}
+
+        {/* Says a clicked spot's title. Always here, because a screen reader only
+            announces changes to a region it already knows; keyed by the click, so
+            two spots with the same count are both announced. */}
+        <p role="status" data-spot-status className="sr-only">
+          {summary && <span key={spot.id}>{COPY.spotTitle(summary.total)}</span>}
+        </p>
       </div>
     </div>
   );

@@ -129,6 +129,8 @@ export const COPY = {
   unpublished: "No data has been published yet. Check back later.",
   indexFailed: "The Hotspot data did not load. Check your connection and try again.",
   dotsFailed: "The map data did not load. The counts below cover the whole network.",
+  /** With a type or traffic filter set, which only the dots can be counted by. */
+  dotsFailedFiltered: "The map data did not load, so the Hotspots that match the filters can't be counted.",
   outdated: "This page is out of date. Reload it to see the latest data.",
   reload: "Reload",
   tryAgain: "Try again",
@@ -146,4 +148,9 @@ export const COPY = {
     collapse: "Collapse panel",
   },
   mapLabel: "Map of active Hotspots by manufacturer",
+  /** The basemap's credits, as its style asks for them. */
+  credits: [
+    { before: "\u00a9 ", link: "OpenStreetMap", href: "https://www.openstreetmap.org/copyright", after: " contributors" },
+    { before: "\u00a9 ", link: "CARTO", href: "https://carto.com/about-carto/", after: "" },
+  ],
 };

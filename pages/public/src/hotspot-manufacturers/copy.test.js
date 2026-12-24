@@ -34,6 +34,11 @@ test("no sentence rates a manufacturer, calls one a maker, or uses an em dash", 
   for (const s of everySentence()) assert.doesNotMatch(s, NEVER, s);
 });
 
+test("a failed map claims whole-network counts only where it shows them", () => {
+  assert.match(COPY.dotsFailed, /counts below/);
+  assert.doesNotMatch(COPY.dotsFailedFiltered, /counts below|whole network/);
+});
+
 test("counts of one are singular and larger ones have separators", () => {
   assert.equal(COPY.spotTitle(1), "1 Hotspot here");
   assert.equal(COPY.spotTitle(2579), "2,579 Hotspots here");

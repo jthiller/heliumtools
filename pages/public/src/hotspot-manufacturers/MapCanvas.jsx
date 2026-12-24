@@ -1,9 +1,9 @@
 // The map itself: the basemap, the dots, the ring around a clicked spot, the
-// hover tooltip and the zoom buttons. It owns the camera and the hover, so a pan,
+// hover tooltip, the zoom buttons and the basemap's credits. It owns the camera and the hover, so a pan,
 // a zoom or a pointer move re-renders this component (or only its tooltip) and
 // never the page around it. Docs: ./CLAUDE.md.
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
-import MapGL, { AttributionControl } from "react-map-gl/maplibre";
+import MapGL from "react-map-gl/maplibre";
 import { DeckGL } from "@deck.gl/react";
 import { MapView } from "@deck.gl/core";
 import { ScatterplotLayer } from "@deck.gl/layers";
@@ -11,7 +11,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { prefersReducedMotion } from "../lib/useReducedMotion.js";
 import { COPY } from "./copy.js";
 import { MAX_ZOOM, cameraForBounds, fitCamera, hexToRgb, minZoomFor, topHit } from "./data.js";
-import { MapTooltip, ZoomControl } from "./panels.jsx";
+import { MapCredits, MapTooltip, ZoomControl } from "./panels.jsx";
 import { FADED, FADED_SCALE, RING_RGBA, STROKE_RGBA, dotRadius, dotStroke, ringRadius } from "./theme.js";
 
 const BASEMAP_LIGHT = "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json";
@@ -94,8 +94,12 @@ const MapCanvas = forwardRef(function MapCanvas(
   // Every camera goes through data.js fitCamera, or the basemap would refuse it
   // and part from the dots. A transition's own frames are the exception: they lie
   // between two fitted cameras, and changing one would end the transition.
+  const zoomGoal = useRef(null); // where the zoom buttons are taking the map, until it rests or something else moves it
   const moveTo = useCallback(
-    (camera, duration) => setViewState({ ...fitCamera(camera, sizeOf()), transitionDuration: prefersReducedMotion() ? 0 : duration }),
+    (camera, duration) => {
+      zoomGoal.current = null;
+      setViewState({ ...fitCamera(camera, sizeOf()), transitionDuration: prefersReducedMotion() ? 0 : duration });
+    },
     [sizeOf],
   );
 
@@ -104,27 +108,37 @@ const MapCanvas = forwardRef(function MapCanvas(
       // The controller can still turn the map from the keyboard (a modifier and an
       // arrow). The page's measurements assume north up and no tilt.
       if (next.pitch || next.bearing) return;
+      const byUser = interactionState?.isDragging || interactionState?.isZooming || interactionState?.isPanning;
+      if (byUser) zoomGoal.current = null;
       if (interactionState?.inTransition) {
         setViewState(next);
         return;
       }
       if (interactionState?.isDragging) pointer.current = null; // it moves without telling onHover
-      if (interactionState?.isDragging || interactionState?.isZooming || interactionState?.isPanning) onUserMove();
-      setViewState({ ...next, ...fitCamera(next, sizeOf()) });
+      if (byUser) onUserMove();
+      // deck.gl eases the keyboard's moves and a double-click's by itself.
+      setViewState({ ...next, ...fitCamera(next, sizeOf()), ...(prefersReducedMotion() && { transitionDuration: 0 }) });
     },
     [onUserMove, sizeOf],
   );
 
   // A taller window needs a closer minimum zoom.
-  const handleResize = useCallback(() => setViewState((prev) => ({ ...fitCamera(prev, sizeOf()) })), [sizeOf]);
+  const handleResize = useCallback(() => {
+    zoomGoal.current = null;
+    setViewState((prev) => ({ ...fitCamera(prev, sizeOf()) }));
+  }, [sizeOf]);
 
+  // Quick clicks add up: each counts from where the last one is going, not from
+  // the frame its transition happens to be on.
   const zoomBy = useCallback(
     (delta) => {
-      const { longitude, latitude, zoom } = live.current.viewState;
+      const from = zoomGoal.current ?? cameraOf(live.current.viewState);
+      const goal = cameraOf(fitCamera({ ...from, zoom: from.zoom + delta }, sizeOf()));
       onUserMove();
-      moveTo({ longitude, latitude, zoom: zoom + delta }, 200);
+      moveTo(goal, 200);
+      zoomGoal.current = goal;
     },
-    [moveTo, onUserMove],
+    [moveTo, onUserMove, sizeOf],
   );
 
   useImperativeHandle(
@@ -186,6 +200,7 @@ const MapCanvas = forwardRef(function MapCanvas(
     overDot.current = false;
     tip.current?.hide();
     const timer = setTimeout(() => {
+      zoomGoal.current = null;
       onSettle({ longitude, latitude, zoom });
       if (pointer.current) hoverAt(pointer.current.x, pointer.current.y);
     }, SETTLE_MS);
@@ -193,8 +208,8 @@ const MapCanvas = forwardRef(function MapCanvas(
   }, [longitude, latitude, zoom, onSettle, hoverAt]);
 
   const handleClick = useCallback(
-    ({ x, y }, event) => {
-      if (x == null || event?.srcEvent?.target?.closest?.(".maplibregl-ctrl")) return;
+    ({ x, y }) => {
+      if (x == null) return;
       onPick({ x, y, camera: cameraOf(live.current.viewState), size: sizeOf() });
     },
     [onPick, sizeOf],
@@ -269,13 +284,11 @@ const MapCanvas = forwardRef(function MapCanvas(
         getCursor={getCursor}
       >
         {/* Not interactive: deck.gl handles every gesture, and the basemap's own canvas would be a dead tab stop. */}
-        <MapGL mapStyle={isDark ? BASEMAP_DARK : BASEMAP_LIGHT} interactive={false} attributionControl={false}>
-          {/* At the top on phones, where the sheet would cover it. The key: a control can't change corners. */}
-          <AttributionControl key={isMobile ? "phone" : "desktop"} compact position={isMobile ? "top-right" : "bottom-right"} />
-        </MapGL>
+        <MapGL mapStyle={isDark ? BASEMAP_DARK : BASEMAP_LIGHT} interactive={false} attributionControl={false} />
       </DeckGL>
       {!isMobile && <HoverTip ref={tip} boxRef={boxRef} />}
       <ZoomControl onZoomIn={() => zoomBy(1)} onZoomOut={() => zoomBy(-1)} isMobile={isMobile} />
+      <MapCredits isMobile={isMobile} />
     </>
   );
 });
