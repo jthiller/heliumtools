@@ -4,8 +4,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { ArrowLeftIcon } from "@heroicons/react/24/outline";
+import { abortableDelay } from "../lib/abort.js";
 import useDarkMode from "../lib/useDarkMode.js";
 import useMediaQuery from "../lib/useMediaQuery.js";
+import { useWebMcpTools } from "../webmcp/useWebMcpTools.js";
 import { COPY } from "./copy.js";
 import {
   CLICK_PAD,
@@ -33,6 +35,7 @@ import {
   sceneBounds,
   sceneColors,
   sceneShown,
+  showPlan,
   slotHex,
   slotLookup,
   slotMask,
@@ -53,6 +56,7 @@ import { DOT_ALPHA } from "./theme.js";
 import useMakersMap from "./useMakersMap.js";
 import useMapInsets from "./useMapInsets.js";
 import useSpotRows from "./useSpotRows.js";
+import { makeManufacturerTools } from "./webmcpTools.js";
 
 const NO_ROWS = [];
 const NO_DRAWABLES = [];
@@ -145,7 +149,7 @@ export default function HotspotManufacturers() {
 
   // Read by handlers that outlive a render.
   const live = useRef(null);
-  live.current = { scene, rows, picked, slotOn, flagOn, drawables, spot, isMobile };
+  live.current = { status, error, index, scene, rows, picked, slotOn, flagOn, drawables, spot, isMobile };
 
   // ---- picks ----
   const applyPicks = useCallback((picksOf) => {
@@ -250,6 +254,32 @@ export default function HotspotManufacturers() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [spotShown, closeSpot]);
+
+  // ---- agent tool ----
+  // Sets every filter and the camera at once, once the dots are in, and returns
+  // the plan it applied. The counts come from the plan, not from a later render.
+  const showManufacturers = useCallback(
+    async (request, { signal } = {}) => {
+      while (live.current.status !== "ready") {
+        const { status: now, error: why } = live.current;
+        if (now === "error") throw new Error(why === "unpublished" ? COPY.unpublished : why === "format" ? COPY.outdated : COPY.indexFailed);
+        await abortableDelay(250, signal);
+      }
+      const { index: build, rows: known, scene: dots, picked: now } = live.current;
+      const plan = showPlan({ index: build, rows: known, scene: dots }, request, readInsets());
+      setStoredPicked(nextPicked(now, plan.picks, known));
+      setType(plan.type);
+      setTraffic(plan.traffic);
+      setScope(plan.scope);
+      setPlaced(plan.placed);
+      setSpot(null);
+      framed.current = true; // the agent placed the camera
+      mapRef.current?.setCamera(plan.camera);
+      return { index: build, rows: known, ...plan };
+    },
+    [readInsets],
+  );
+  useWebMcpTools(() => makeManufacturerTools({ showManufacturers }), []);
 
   // ---- the phone's sheet ----
   const backRef = useRef(null);

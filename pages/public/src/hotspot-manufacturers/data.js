@@ -691,6 +691,35 @@ export function writeUrlState({ picks = [], type = TYPES[0], traffic = TRAFFICS[
   return params.toString().replace(/%2C/g, ",");
 }
 
+// ---- an agent's request ----
+
+/**
+ * What the map shows for a full set of filters asked for at once
+ * (show-hotspot-manufacturers): { picks, slotOn, type, traffic, scope, camera,
+ * placed, counts }. It moves nothing; the page applies it. The camera frames
+ * `area` ([west, south, east, north]), else the picked manufacturers' dots that
+ * pass the filters, else everything (`placed` false, as when the page frames
+ * itself). The counts are the ones the list will show once that camera rests, so
+ * nobody has to wait for the move. `insets` is { width, height, left, bottom }.
+ */
+export function showPlan({ index, rows, scene }, { manufacturers = [], others, unknown, type, traffic, scope, area }, insets) {
+  const missing = manufacturers.filter((id) => !rows.some((r) => r.id === id));
+  if (missing.length) {
+    throw new Error(`no manufacturer with id ${missing.join(", ")} has an active Hotspot in this build; get-hotspot-manufacturers lists the ones that do`);
+  }
+  if (traffic !== TRAFFICS[0] && !index.traffic) throw new Error(NO_TRAFFIC_DATA);
+  const picks = fitPicks([...manufacturers, ...(others ? [OTHER_KEY] : []), ...(unknown ? [UNKNOWN_KEY] : [])], rows);
+  const slotOn = slotMask(rows, picks);
+  const flagOn = flagMask({ type, traffic });
+  const bounds = area ?? (picks.length ? sceneBounds(scene, slotOn, flagOn) : null);
+  const camera = bounds ? cameraForBounds(bounds, insets, insets) : defaultCamera(insets, insets);
+  const counts = countDots(scene, flagOn, scope === "view" ? visibleArea(camera, insets) : null, rows.length);
+  return { picks, slotOn, type, traffic, scope, camera, placed: bounds !== null, counts };
+}
+
+/** Why a traffic filter was refused. */
+export const NO_TRAFFIC_DATA = "traffic data is not available for this build, so traffic must be \"any\"";
+
 // ---- numbers and dates ----
 
 const WHOLE = new Intl.NumberFormat("en-US");
