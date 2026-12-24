@@ -11,6 +11,28 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const BASE = process.env.BASE || 'http://localhost:5174'; // dev:remote on --port 5174 (README), proxied to the production API
+// A built site (`vite build` output) to serve at BASE from disk, by answering the
+// browser's own requests: no server runs. Its /api calls still need a real BASE.
+const DIST = process.env.DIST ? path.resolve(process.env.DIST) : null;
+
+// Init script for a page whose deck.gl canvas must be sharp above dpr 1. Under
+// Playwright's emulated deviceScaleFactor Chrome reports device-pixel boxes at the
+// real screen's scale, so deck.gl would draw at 1x and be stretched; without them
+// it multiplies by devicePixelRatio, which is emulated.
+export const SHARP_DECK = "Object.defineProperty(ResizeObserverEntry.prototype, 'devicePixelContentBoxSize', { get: () => undefined });";
+
+// Init script for a page with a deck.gl map over MapLibre: window.__map reaches the
+// two instances through React fibers, so a script can read tile-load state and set
+// the camera through the page's own onViewStateChange, exactly what a drag does.
+export const MAP_PROBE = `window.__map = (() => {
+  const fiber = (el) => el && el[Object.keys(el).find((k) => k.startsWith('__reactFiber$'))];
+  const find = (el, pick) => { for (let f = fiber(el), i = 0; f && i < 25; i++, f = f.return) for (let h = f.memoizedState, n = 0; h && typeof h === 'object' && 'next' in h && n++ < 60; h = h.next) { const hit = pick(h.memoizedState); if (hit) return hit; } return null; };
+  const deck = () => find(document.getElementById('deckgl-overlay'), (s) => { const d = s && s.current && s.current.deck; return d && d.getViewports ? d : null; });
+  const map = () => find(document.querySelector('.maplibregl-map'), (s) => (s && typeof s.getMap === 'function' ? s.getMap() : s && s.map && typeof s.map.areTilesLoaded === 'function' ? s.map : null));
+  const camera = () => { const v = deck().getViewports()[0]; return { longitude: v.longitude, latitude: v.latitude, zoom: v.zoom, pitch: v.pitch, bearing: v.bearing }; };
+  const setView = (vs) => deck().props.onViewStateChange({ viewState: { ...camera(), ...vs, transitionDuration: 0 }, interactionState: {}, viewId: 'default-view', oldViewState: null });
+  return { deck, map, camera, setView };
+})();`;
 
 // Public wallets the user supplied for populated states (read-only: they are
 // only looked up or fake-connected, never signed for). Keyed by the state they
@@ -134,15 +156,30 @@ export function mergeManifest(dir, shots, { drop = [], meta = {}, seed = {} } = 
   fs.writeFileSync(file, JSON.stringify({ ...manifest, ...meta, shots: [...prev.filter((s) => !mine.has(s.file)), ...shots] }, null, 2) + '\n');
 }
 
-export async function run(fn, { timeoutMs = 240000 } = {}) {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+async function serveDist(ctx) {
+  const isFile = (file) => fs.statSync(file, { throwIfNoEntry: false })?.isFile();
+  await ctx.route(`${BASE}/**`, (route) => {
+    const pathname = decodeURIComponent(new URL(route.request().url()).pathname);
+    if (pathname.startsWith('/api/')) return route.fulfill({ status: 404, body: 'no API behind DIST' });
+    // The file, a directory's page, or the single-page app.
+    const file = [pathname, path.join(pathname, 'index.html'), 'index.html'].map((p) => path.join(DIST, p)).find(isFile);
+    return route.fulfill({ path: file });
+  });
+}
+
+export async function run(fn, { timeoutMs = 240000, headless = true, args = [] } = {}) {
+  const browser = await chromium.launch({ channel: 'chrome', headless, args });
   const timer = setTimeout(() => { console.error('capture: hard timeout'); process.exit(2); }, timeoutMs);
   try {
     const helpers = {
       browser,
+      // A second Chrome with other flags; pass it to newPage as `on` and close it.
+      launch: (more) => chromium.launch({ channel: 'chrome', headless, args: [...args, ...more] }),
       // colorScheme: 'light' | 'dark'. wallet: base58 address to fake-connect (optional).
-      async newPage({ colorScheme = 'light', width = 1440, height = 960, dpr = 2, wallet, initScript } = {}) {
-        const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: dpr, colorScheme, reducedMotion: 'no-preference' });
+      // context: more Playwright context options (isMobile, hasTouch, reducedMotion).
+      async newPage({ colorScheme = 'light', width = 1440, height = 960, dpr = 2, wallet, initScript, context, on = browser } = {}) {
+        const ctx = await on.newContext({ viewport: { width, height }, deviceScaleFactor: dpr, colorScheme, reducedMotion: 'no-preference', ...(DIST && { serviceWorkers: 'block' }), ...context });
+        if (DIST) await serveDist(ctx);
         if (wallet) await ctx.addInitScript(fakeWalletScript(wallet));
         if (initScript) await ctx.addInitScript(initScript);
         // Side-effect guard: never let a capture send a transaction, claim, subscribe,

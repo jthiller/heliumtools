@@ -47,6 +47,7 @@ import multiGateway from "./multi-gateway.js";
 import hotspotClaimer from "./hotspot-claimer.js";
 import hotspotMap from "./hotspot-map.js";
 import lorawanTraffic from "./lorawan-traffic.js";
+import hotspotManufacturers from "./hotspot-manufacturers.js";
 import hntPrice from "./hnt-price.js";
 import iotApi from "./iot-api.js";
 import veHnt from "./ve-hnt.js";
@@ -66,6 +67,7 @@ export const PREVIEWS = {
   "hotspot-claimer": hotspotClaimer,
   "hotspot-map": hotspotMap,
   "lorawan-traffic": lorawanTraffic,
+  "hotspot-manufacturers": hotspotManufacturers,
   "hnt-price": hntPrice,
   "iot-api": iotApi,
   "ve-hnt": veHnt,

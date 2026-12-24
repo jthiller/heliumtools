@@ -790,6 +790,56 @@ function Footprint({ data }) {
   );
 }
 
+/** The ten makers with the most active Hotspots; the response has them all. */
+function MakersMap({ data }) {
+  if (!data?.totals || !Array.isArray(data.makers)) return null;
+  const { active, located, unlocated, nullIsland, noRecord } = data.totals;
+  const shown = data.makers.slice(0, 10);
+  const files = data.files?.active || [];
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-content-secondary">
+        Hotspots that connected on <span className="font-medium text-content">{formatDay(data.day)}</span> (UTC).
+      </p>
+      <div className="flex flex-wrap gap-x-10 gap-y-4">
+        <Figure label="Active" value={fmt(active)} sub="totals.active" />
+        <Figure label="With a location" value={fmt(located)} sub="totals.located" />
+        <Figure label="Not in the file" value={fmt(unlocated + nullIsland + noRecord)} sub="unlocated + nullIsland + noRecord" />
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[420px] text-left text-sm">
+          <thead>
+            <tr className="border-b border-border text-[11px] uppercase tracking-wide text-content-tertiary">
+              <th className="py-2 pr-4 font-medium">Maker</th>
+              <th className="py-2 pr-4 text-right font-medium">Active</th>
+              <th className="py-2 pr-4 text-right font-medium">Located</th>
+              <th className="py-2 text-right font-medium">Data-only</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border-muted tabular-nums">
+            {shown.map((m) => (
+              <tr key={m.id}>
+                <td className="py-2 pr-4 text-content">{m.name ?? `Not named yet (id ${m.id})`}</td>
+                <td className="py-2 pr-4 text-right text-content">{fmt(m.active)}</td>
+                <td className="py-2 pr-4 text-right text-content-secondary">{fmt(m.located)}</td>
+                <td className="py-2 text-right text-content-secondary">{fmt(m.dataOnly)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {data.makers.length > shown.length && <Note>and {data.makers.length - shown.length} more makers in the response.</Note>}
+      <Note>
+        files.active: {files.length === 1 ? "one file" : `${files.length} files`}, {fmt(files.reduce((n, f) => n + f.count, 0))} records. The{" "}
+        <a href="/hotspot-manufacturers" className="underline">
+          Hotspot Manufacturer Map
+        </a>{" "}
+        draws them.
+      </Note>
+    </div>
+  );
+}
+
 // ─── LoRaWAN traffic ──────────────────────────────────────────────────────────
 
 function HotspotTraffic({ data }) {
@@ -1091,6 +1141,7 @@ export const VISUALS = {
   hotspotList: HotspotList,
   hotspotCard: HotspotCard,
   hexList: HexList,
+  makersMap: MakersMap,
   statTrend: StatTrend,
   tiles: TileMap,
   coverageHex: CoverageHex,

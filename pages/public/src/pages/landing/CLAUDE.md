@@ -10,9 +10,9 @@ October 2026 and set these rules; don't revert them without asking:
 - No "Open tool" CTA, pill or arrow. The card is the affordance.
 - The "New" badge is straight (never tilted) and sits in the same slot on
   every card. Recurring elements stay in one place card to card.
-- Only the three most recently added tools carry "New" (today Council
-  Emissions, LoRaWAN Traffic Map and Helium IoT API); a new tool takes it
-  from the oldest of the three.
+- Only the three most recently added tools carry "New" (today LoRaWAN
+  Traffic Map, Helium IoT API and Hotspot Manufacturer Map); a new tool takes
+  it from the oldest of the three.
 - No meta labels on the page (direction names, counts, designer notes).
 - Dark grounds are clearly colored mid-tone fields, not near-black tints.
 - The page opens on a compact header on the page background (no shader or
@@ -115,8 +115,8 @@ works the slots out from `placeCards(cols)`; Landing.jsx marks each slot
 `tc-line-N`, `tc-join-N` and `tc-run-N` per column count, and `landing.css`
 picks the set for the grid's width (a named size container, `tc-grid`, at the
 same 954px / 630px thresholds as the column count). Today the running heads
-are Mint Data Credits and Helium IoT API at 3 columns and none at 2 (there
-every section from HNT Holders on starts its own row); the bake lists them. The order is set by where the featured
+are Mint Data Credits and Hotspot Manufacturer Map at 3 columns, and Hotspot
+Manufacturer Map, L1 Migration and Helium IoT API at 2; the bake lists them. The order is set by where the featured
 cards fit and by the palette, so don't reorder just to dodge a running head.
 A new section needs a `SECTION_RULES` entry keyed by its `id` (without one its
 rule falls back to the border color).
@@ -204,8 +204,9 @@ Featured cards constrain the order. A featured card that reaches a row with one
 column left wraps to the next row and leaves a hole, so `placeCards(cols)`
 mirrors CSS grid's placement and the bake fails on any empty cell before the
 last row at 3 or 2 columns. Today Add a Hotspot sits third in its section
-(after Mobile WiFi), so no featured card wraps, and with sixteen cards every
-row fills at both 2 and 3 columns. A card added anywhere ahead of Add a Hotspot
+(after Mobile WiFi), so no featured card wraps. Seventeen cards take nineteen
+cells, so at both 2 and 3 columns every row fills but the last, which holds
+Brand Guidelines alone. A card added anywhere ahead of Add a Hotspot
 shifts it one cell and makes it wrap at 2 columns, which is one reason LoRaWAN
 Traffic Map went in after it, at the end of the Hotspot section.
 
@@ -218,10 +219,10 @@ through one grid, that includes cards of different sections that share a row
 or sit above one another. Each tone carries the OKLCH `hue` it was generated
 at, and **the bake checks every adjacency at 3, 2 and 1 columns** on the
 `placeCards` layout, featured spans included (and that each hued ground
-measures its declared hue); it exits 1 and names the pair on a violation. The Hotspot section has seven tools
-and four hues; IoT Setup/Reward Claimer, Mobile WiFi/Hotspot Map and Add a
-Hotspot/LoRaWAN Traffic Map share a hue at two shade steps because those pairs
-never touch. The stone tone (Buy Data
+measures its declared hue); it exits 1 and names the pair on a violation. The Hotspot section has eight tools
+and four hues; IoT Setup/Reward Claimer, Mobile WiFi/Hotspot Map, Add a
+Hotspot/LoRaWAN Traffic Map and Update Hotspot Location/Hotspot Manufacturer Map
+share a hue at two shade steps because those pairs never touch. The stone tone (Buy Data
 Credits, hidden for now) is neutral (`hue: null`, chroma under .012): it has
 no hue to see, so it is
 exempt from the hue step and stands apart from any neighbour by being
@@ -245,16 +246,19 @@ one after another on the page and every pair of them touches at some width
 12° at each end (to cyan and to orchid, neither of which they touch). Each tone
 was regenerated at its new hue from the L and C of the one it replaced; only
 veHNT Positions visibly changed color (indigo to magenta), the others moved 4
-to 6°. The section order is forced too: Holders, Developers, Governance and
-Brand fill the last two rows at 3 columns, and Developers before Holders would
-put Holders' magenta against Brand, while Developers after Governance would put
-Council Emissions' sea green under LoRaWAN Traffic Map's jade. LoRaWAN Traffic Map took a second
+to 6°. With Brand last, Holders has to come first of the four: Developers ahead of it
+puts Holders' magenta against Brand's orchid at 2 or 3 columns, and Governance
+ahead of it puts Council Emissions' sea green against LoRaWAN Traffic Map's jade
+at 2. Developers and Governance could trade places. LoRaWAN Traffic Map took a second
 jade step (168) at the end of the Hotspot section for the same kind of reason:
 as a third Network Operators card it would touch both the teal (195) and the
 cyan (228) card at some width, and nothing inside that arc keeps 30° from
-both. The next new tool will likely need
-a second shade step of an existing hue placed where its twin never touches
-(as in Hotspot), or a re-spacing; search the placements with the bake's
+both. Hotspot Manufacturer Map, added after it in December 2026, had only hues
+105 to 138 left inside the section's arc (its neighbours are jade, orange, amber,
+magenta and azure at the three widths), so it is a second green step at 130. All
+four Hotspot hues now have two steps. The next new tool will need a third step of a
+hue or a second step in another section, placed where its twins never touch,
+or a re-spacing; search the placements with the bake's
 neighbour check rather than guessing. The sea green's dark grounds sit at
 chroma ~.09, under the usual .10, because that is all sRGB holds at that
 lightness and hue.

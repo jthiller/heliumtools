@@ -156,6 +156,14 @@ export const TOOL_CATALOG = [
     tools: ["get-lorawan-traffic-summary", "show-lorawan-traffic", "get-operator-hotspots"],
   },
   {
+    path: "/hotspot-manufacturers",
+    entry: "spa",
+    title: "Hotspot Manufacturers",
+    summary:
+      "Map of every active, located Helium IoT Hotspot, one dot each, colored by manufacturer: the on-chain collection the Hotspot was issued into, which can also be a distributor or a program. Active means connected to a Helium packet router during the most recent reported UTC day. Read the count per manufacturer, count manufacturers inside a bounding box, or set the map's manufacturers, type (full or data-only), traffic filter and area. Filters and camera live in the URL (?makers=2,13&type=full&at=51.5,-0.13,9). Updated daily; no wallet.",
+    tools: ["get-hotspot-manufacturers", "show-hotspot-manufacturers", "count-manufacturers-in-area"],
+  },
+  {
     path: "/iot-api",
     entry: "spa",
     title: "Helium IoT API",

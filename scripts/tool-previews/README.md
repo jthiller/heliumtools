@@ -19,7 +19,9 @@ Each card on `/` shows a small tabletop of framed snapshots of the real tool. Th
 | `pages/public/src/assets/previews/<slug>/<id>-<light\|dark>.webp` | Baked prints. These are committed and fingerprinted by Vite. |
 | `scripts/tool-previews/captures/<slug>/{light,dark}/*.png` + `manifest.json` | Source captures. They are git-ignored, local only. Each `manifest.json` lists every shot with its `cssWidth` x `cssHeight`, which is how the bake derives the dpr. |
 | `scripts/tool-previews/capture/<slug>.mjs` | One capture script per tool. It re-shoots that tool's source captures and writes its `manifest.json`. See [Capture](#capture). |
-| `scripts/tool-previews/out/` | Screenshots from `shoot.mjs`. Git-ignored. |
+| `scripts/tool-previews/fixtures/` | `makers-map.mjs` builds a synthetic day of data for `/hotspot-manufacturers` from public reads; `route.mjs` serves it to a Playwright page by answering its requests. |
+| `scripts/tool-previews/check-hotspot-manufacturers.mjs` | Headless checks of `/hotspot-manufacturers` against such a fixture, with a recount of the file to compare. Exits 1 on a failure. Not part of a capture or bake. |
+| `scripts/tool-previews/out/` | Screenshots from `shoot.mjs` and the check script, and fixtures. Git-ignored. |
 
 ## Prerequisites
 
@@ -37,6 +39,8 @@ npm --prefix pages/public run dev:remote -- --port 5174 --strictPort   # proxied
 
 Every command below runs from `scripts/tool-previews/`. `shoot.mjs` and the capture scripts drive the Chrome installed on your machine (`channel: "chrome"`). Set `BASE` to point them at another server (Vite's default port is 5173, so without `--port` set `BASE=http://localhost:5173`).
 
+`DIST=<directory>` replaces the running server for `shoot.mjs`, the check script and any capture whose page needs no `/api` call: the browser's requests to `BASE` are answered from that `vite build` output. For example, from `pages/public`: `npx vite build --outDir /tmp/dist`, then `DIST=/tmp/dist node shoot.mjs page`.
+
 **Re-baking needs the source captures.** `captures/` is git-ignored, so a fresh clone has none. The committed prints in `src/assets/previews/` keep working; to change a crop you first regenerate that tool's captures with its script (below). The bake never deletes a committed print whose capture is missing; it reports it and exits 1.
 
 ## Capture
@@ -47,7 +51,7 @@ OUT_DIR=$(mktemp -d) node capture/brand.mjs    # write the shots somewhere else
 node capture/dc-mint.mjs macros                # only the card's macros (see below)
 ```
 
-There is one script per tool, for all 17 tools. Each creates its `manifest.json` when there is none, so it runs into an empty `OUT_DIR`. Every script is read-only. It runs through `lib.mjs`'s `run()`, which enforces a hard timeout, and every page gets the side-effect guard. A fake wallet is read-only, so any signing call throws. Post-action states come from local `page.route()` mocks. Light and dark are shot from one page state with `emulateMedia`.
+There is one script per tool, for all 18 tools. Each creates its `manifest.json` when there is none, so it runs into an empty `OUT_DIR`. Every script is read-only. It runs through `lib.mjs`'s `run()`, which enforces a hard timeout, and every page gets the side-effect guard. A fake wallet is read-only, so any signing call throws. Post-action states come from local `page.route()` mocks. Light and dark are shot from one page state with `emulateMedia`.
 
 The data is live, so the figures change between runs. After a re-shoot, check the card's crop rects in `previews/<slug>.js` again. Each script writes `manifest.json` itself: the css sizes come from the PNGs, and the `describes` text records the reference capture.
 
@@ -63,6 +67,7 @@ Four scripts finish with a macro pass: `dc-mint`, `hotspot-claimer`, `iot-onboar
 | `hotspot-map` | Wallet lookup, then Add to Map for 2,172 NYC Hotspots: framed hero, pitched perspective, a selected Hotspot, and a dpr-3 hover tooltip. | `nyc`, typed into the lookup (no connect). The pulse is held via `Date.now`. |
 | `iot-api` | `/iot-api` at a 640 px layout, every captured sample finished: the worked example's London map and its count, the "Hotspots in a hex" request line and figures, the modeled coverage tile map, and the active-Hotspots history. Nothing is hovered, and no shot frames a Hotspot's name or address. | None. Live data from `api-iot.heliumtools.org`. |
 | `lorawan-traffic` | Every operator's file loaded, 30d: the map area as framed on load and with the camera on Europe, plus dpr-3 macros of the filter card and the operator picker's first rows. Nothing is clicked or hovered, so no single Hotspot is named. | None. Live network data; operator names from Helium's well-known list. |
+| `hotspot-manufacturers` | `/hotspot-manufacturers` with every dot in and no filter: the map area as framed on load and with the camera on Europe, plus dpr-3 macros of the intro card and the manufacturer list's first rows. Nothing is clicked or hovered, so no Hotspot is named. | None. Live data from `api-iot.heliumtools.org`, or a synthetic build with `FIXTURE` (see [Fixtures](#fixtures)), which is only for trying the script: never bake prints from it. |
 | `iot-onboard` | A paired Hotspot: Diagnostics, WiFi scan with Rooftop-Mesh-5G picked, Full Onboard mode, and the location step in Barcelona. Macros: identity bar, WiFi card and mode block (dpr 3). | `single`, fake-connected. `navigator.bluetooth` is mocked (`iot-onboard.ble-mock.mjs`). `POST /iot-onboard/lookup` is mocked. |
 | `l1-migration` | A legacy B58 address typed in, the derived Helium/Solana pair, and the "Migration successful!" banner. | `main`, typed (no connect). `POST /l1-migration/migrate` is mocked. |
 | `mobile-onboard` | Manage list and detail (location moved one cell north, not submitted), the Token-step name grind, the Location step, and the AP Setup Guide's RadSec and Passpoint blocks. | `nyc`, fake-connected. `POST /mobile-onboard/status` is mocked for the freshly ground key. |
@@ -72,6 +77,18 @@ Four scripts finish with a macro pass: `dc-mint`, `hotspot-claimer`, `iot-onboar
 | `council-emissions` | The emissions timeline (five seat lanes) and the "Where it went, by seat" bars at 1024 px, plus the "Emitted to seats" stat tile at dpr 3. Nothing is clicked. | None. The page shows the five HIP-149 council seat wallets from chain; the owner approved them for the card. |
 | `ve-hnt` | Macros only: the summary ledger and the two position cards (delegated to MOBILE, undelegated) at 412 px (dpr 3). | `empty`, by URL. |
 | `wallet-dashboard` | Three phases (`nyc`, `large`, `main`): viewport and hero, the fleet map, Mobile and timeline cards, and a coverage footprint. Pass phase names to run only those. | By URL: `nyc`, `large`, `main`. `BASE` must serve the Mobile engine deps (see the script header). |
+
+## Fixtures
+
+`/hotspot-manufacturers` can be opened on a synthetic day of data, with no server. `FIXTURE` names a directory that `fixtures/makers-map.mjs` wrote; `DIST` is a build, as above.
+
+```bash
+node fixtures/makers-map.mjs --out /tmp/makers-map                                                  # makes one, from public reads
+DIST=/tmp/dist FIXTURE=/tmp/makers-map node check-hotspot-manufacturers.mjs                         # the checks
+DIST=/tmp/dist FIXTURE=/tmp/makers-map OUT_DIR=$(mktemp -d) node capture/hotspot-manufacturers.mjs  # tries the capture
+```
+
+What the checks cover, and what to look at in their screenshots: "Checking in a browser" in `pages/public/src/hotspot-manufacturers/CLAUDE.md`.
 
 ## Bake
 

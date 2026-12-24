@@ -70,9 +70,10 @@ Pure API tools export an array; tools that drive the page export a
 - **URL-seeded-once pages** (ve-hnt, multi-gateway): tools call the page's
   setter (`setInput`, `selectMac`) — a later URL change would not propagate.
 - **Local-state pages** (oui-notifier, l1-migration, hotspot-map,
-  lorawan-traffic): tools call setters/handlers passed in from the component.
-  lorawan-traffic also mirrors its filters into the URL, but only reads them
-  once on load, so its tool drives the setters.
+  lorawan-traffic, hotspot-manufacturers): tools call setters/handlers passed in
+  from the component. lorawan-traffic also mirrors its filters into the URL, and
+  hotspot-manufacturers its filters and camera, but both only read them once on
+  load, so their tools drive the setters.
 
 Register with one `useWebMcpTools(() => makeXTools(...), [])` call in the
 page component. Handlers that close over only stable setters can be

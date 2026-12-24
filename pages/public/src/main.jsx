@@ -105,6 +105,7 @@ const OrderStatus = lazy(() => import("./dc-purchase/OrderStatus.jsx"));
 const HotspotClaimer = lazy(() => import("./hotspot-claimer/HotspotClaimer.jsx"));
 const HotspotMap = lazy(() => import("./hotspot-map/HotspotMap.jsx"));
 const LorawanTrafficMap = lazy(() => import("./lorawan-traffic/LorawanTrafficMap.jsx"));
+const HotspotManufacturers = lazy(() => import("./hotspot-manufacturers/HotspotManufacturers.jsx"));
 const HntPriceTool = lazy(() => import("./hnt-price/HntPriceTool.jsx"));
 const IotApiDocs = lazy(() => import("./iot-api/IotApiDocs.jsx"));
 const MultiGateway = lazy(() => import("./multi-gateway/MultiGateway.jsx"));
@@ -137,6 +138,9 @@ ReactDOM.createRoot(document.getElementById("root")).render(
             {/* Network-wide LoRaWAN traffic by operator (OUI), read browser-side
                 from api-iot.heliumtools.org. No worker, no wallet. */}
             <Route path="/lorawan-traffic" element={<LorawanTrafficMap />} />
+            {/* Active IoT Hotspots by manufacturer, one dot each, read
+                browser-side from api-iot.heliumtools.org. No worker, no wallet. */}
+            <Route path="/hotspot-manufacturers" element={<HotspotManufacturers />} />
             {/* Read-only API demo + docs. No wallet, so no SolanaProvider. */}
             <Route path="/hnt-price" element={<HntPriceTool />} />
             {/* Live documentation for api-iot.heliumtools.org: every sample is a

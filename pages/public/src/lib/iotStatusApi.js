@@ -1,6 +1,6 @@
-import { parseJson, throwIfApiError } from "./api.js";
+import { ApiError, parseJson, throwIfApiError } from "./api.js";
 import { dedupeAsync } from "./requestDedupe.js";
-import { withTimeout, throwIfAborted } from "./abort.js";
+import { abortableDelay, withTimeout, throwIfAborted } from "./abort.js";
 
 // Client for api-iot.heliumtools.org (helium-iot-service): per-Hotspot IoT
 // connectivity, delivered-message traffic (utilization) and modeled coverage.
@@ -10,8 +10,10 @@ import { withTimeout, throwIfAborted } from "./abort.js";
 // Request budget: ONLY `/v1/gateways/{a}` is built for one-request-per-row
 // dashboard bursts. Everything else here is per wallet (the utilization index)
 // or per opened Hotspot (detail, coverage) — never fan those out across a fleet.
-// The network-wide reads at the end (the full index and one file per OUI) are
-// per page load of /lorawan-traffic, never per Hotspot.
+// The network-wide reads at the end are per page load, never per Hotspot: the
+// full index and one file per OUI for /lorawan-traffic, the manufacturer map's
+// index and file for /hotspot-manufacturers. fetchHexGateways is per clicked
+// spot on that page, at most ten cells a click.
 //
 // Semantics (see the service's docs/API.md):
 //   - `status: 0` = active = "connected to the Helium Packet Router during the
@@ -31,8 +33,20 @@ export const DATA_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 // by concurrent callers (StrictMode, the WebMCP tool alongside the page).
 const CACHE_TTL_MS = 5 * 60 * 1000;
 
-function apiFetch(path, signal) {
-  return fetch(`${IOT_STATUS_API_BASE}${path}`, { signal: withTimeout(signal, 15_000) });
+function apiFetch(path, signal, cache) {
+  return fetch(`${IOT_STATUS_API_BASE}${path}`, { cache, signal: withTimeout(signal, 15_000) });
+}
+
+/** `read()`, once more after a dropped connection, a timeout or a 5xx. A 4xx is an answer. */
+export async function retryOnce(read, delayMs, signal) {
+  try {
+    return await read();
+  } catch (err) {
+    throwIfAborted(signal);
+    if (err?.status && err.status < 500) throw err;
+    await abortableDelay(delayMs, signal);
+    return read();
+  }
 }
 
 // ── Per-Hotspot gateway record (status + 30-day utilization summary) ─────────
@@ -390,3 +404,182 @@ async function requestOuiTraffic(oui, template, version, { signal } = {}) {
  * never per Hotspot.
  */
 export const fetchOuiTraffic = dedupeAsync(requestOuiTraffic, Infinity, { signalIndex: 3, max: 160 });
+
+// ── Manufacturer map (/hotspot-manufacturers: one index + one binary file) ───
+
+const isMakerId = (id) => Number.isInteger(id) && id >= 1 && id <= 0xffff;
+const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const TOTAL_KEYS = ["active", "known", "located", "unlocated", "nullIsland", "noRecord", "dataOnly", "withTraffic"];
+const MAKER_KEYS = ["active", "located", "dataOnly", "withTraffic"];
+
+function normalizeMakersMapIndex(data) {
+  if (isObject(data) && "format" in data && data.format !== 1) {
+    throw Object.assign(new Error("The manufacturer map's format has changed. Reload the page."), { code: "format" });
+  }
+  if (
+    !isObject(data) ||
+    data.format !== 1 ||
+    typeof data.buildId !== "string" ||
+    !data.buildId ||
+    !DATA_DAY_RE.test(data.day || "") ||
+    !isObject(data.totals) ||
+    !Array.isArray(data.makers) ||
+    !Array.isArray(data.files?.active) ||
+    !data.files.active.length ||
+    !data.files.active.every((f) => typeof f?.url === "string")
+  ) {
+    throw new Error("Malformed manufacturer map index");
+  }
+  const { dataThrough, windowDays } = data.traffic ?? {};
+  const traffic =
+    DATA_DAY_RE.test(dataThrough || "") && Number.isInteger(windowDays) && windowDays > 0 ? { dataThrough, windowDays } : null;
+  // Without the traffic join there is no such number: null, never a real 0.
+  const counts = (raw, keys) =>
+    Object.fromEntries(keys.map((k) => [k, k === "withTraffic" && !traffic ? null : count(raw?.[k])]));
+  const seen = new Set();
+  const makers = [];
+  for (const m of data.makers) {
+    if (!isMakerId(m?.id) || seen.has(m.id)) continue;
+    seen.add(m.id);
+    makers.push({
+      id: m.id,
+      collection: typeof m.collection === "string" ? m.collection : null,
+      name: typeof m.name === "string" && m.name.trim() ? m.name : null,
+      ...counts(m, MAKER_KEYS),
+    });
+  }
+  return {
+    published: true,
+    format: 1,
+    buildId: data.buildId,
+    builtAt: typeof data.builtAt === "string" ? data.builtAt : null,
+    day: data.day,
+    livenessDataThrough: typeof data.livenessDataThrough === "string" ? data.livenessDataThrough : null,
+    traffic,
+    totals: counts(data.totals, TOTAL_KEYS),
+    makers,
+    unresolved: counts(data.unresolved, MAKER_KEYS),
+    files: { active: data.files.active.map((f) => ({ url: f.url, count: count(f.count), bytes: count(f.bytes) })) },
+  };
+}
+
+async function requestMakersMapIndex({ signal } = {}) {
+  // `no-store`: the edge can hand the browser a max-age of hours, and an old
+  // index names a file that is eventually retired.
+  const res = await apiFetch("/v1/iot/makers/map", signal, "no-store");
+  if (res.status === 404) return { published: false };
+  const data = await parseJson(res);
+  throwIfApiError(res, data);
+  return normalizeMakersMapIndex(data);
+}
+
+/**
+ * The manufacturer map's index: the day it describes, network totals, counts
+ * per manufacturer and the files holding the dots. `{ published: false }` on
+ * 404; throws otherwise (`code: "format"` when the page is too old to read it).
+ * Shared for 30 s. The option `notBuild` is not sent: it only makes a different
+ * cache key, so re-reading after a retired file's 404 (`{ notBuild: buildId }`)
+ * can't be answered by the copy that named that file.
+ */
+export const fetchMakersMapIndex = dedupeAsync(requestMakersMapIndex, 30_000, { signalIndex: 0 });
+
+/** A file named by the index, as an absolute URL. Throws unless it is a manufacturer map file on the API's origin. */
+export function makersMapFileUrl(path) {
+  const url = new URL(path, IOT_STATUS_API_BASE);
+  if (url.origin !== IOT_STATUS_API_BASE || !url.pathname.startsWith("/v1/iot/makers/map/")) {
+    throw new Error("Unexpected manufacturer map file location");
+  }
+  return url.toString();
+}
+
+/**
+ * Decode a manufacturer map file (already gunzipped) into columns:
+ *   { length, lng, lat: Int32Array (degrees x 1e5), maker: Uint16Array (0 =
+ *     none resolved), flags: Uint8Array (bit 0 data-only, bit 1 delivered) }
+ * Layout, little-endian: "HMM1", u32 N, then lng and lat as wrapping int32
+ * deltas in four byte planes each, maker in two byte planes, one flags byte:
+ * 8 + 11N bytes. Records are in res-12 cell order, by address within a cell.
+ * Throws on anything else, so a damaged file is never drawn in part.
+ */
+export function decodeMakersMap(buffer) {
+  const malformed = () => new Error("Malformed manufacturer map file");
+  const b = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  if (b.length < 8 || b[0] !== 0x48 || b[1] !== 0x4d || b[2] !== 0x4d || b[3] !== 0x31) throw malformed();
+  const n = (b[4] | (b[5] << 8) | (b[6] << 16) | (b[7] << 24)) >>> 0;
+  if (b.length !== 8 + 11 * n) throw malformed();
+  const deltas = (at, limit) => {
+    const out = new Int32Array(n);
+    let v = 0;
+    for (let i = 0; i < n; i++) {
+      v = (v + (b[at + i] | (b[at + n + i] << 8) | (b[at + 2 * n + i] << 16) | (b[at + 3 * n + i] << 24))) | 0;
+      if (v > limit || v < -limit) throw malformed();
+      out[i] = v;
+    }
+    return out;
+  };
+  const lng = deltas(8, 18_000_000);
+  const lat = deltas(8 + 4 * n, 9_000_000);
+  const maker = new Uint16Array(n);
+  for (let i = 0; i < n; i++) maker[i] = b[8 + 8 * n + i] | (b[8 + 9 * n + i] << 8);
+  return { length: n, lng, lat, maker, flags: b.slice(8 + 10 * n) };
+}
+
+/**
+ * The browser undoes the file's gzip encoding, unless something on the way
+ * dropped the Content-Encoding header and the body arrives still compressed.
+ */
+async function gunzipIfNeeded(buffer) {
+  const head = new Uint8Array(buffer, 0, Math.min(2, buffer.byteLength));
+  if (head[0] !== 0x1f || head[1] !== 0x8b) return buffer;
+  return new Response(new Response(buffer).body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+}
+
+async function requestMakersMapFile(path, { signal } = {}) {
+  const url = makersMapFileUrl(path);
+  const read = async () => {
+    const res = await fetch(url, { signal: withTimeout(signal, 45_000) });
+    if (!res.ok) throw new ApiError(`Request failed (${res.status})`, { status: res.status });
+    return res.arrayBuffer();
+  };
+  return decodeMakersMap(await gunzipIfNeeded(await retryOnce(read, 500, signal)));
+}
+
+/**
+ * One of the index's files, decoded (`path` is its `files.active[].url`).
+ * Throws an ApiError with `.status` on an HTTP failure; 404 means the build was
+ * retired and the index must be read again. A URL's content never changes, so
+ * results are kept for the session.
+ */
+export const fetchMakersMapFile = dedupeAsync(requestMakersMapFile, Infinity, { signalIndex: 1, max: 2 });
+
+// The endpoint answers at most this many rows, active ones first.
+const HEX_GATEWAYS_MAX = 1000;
+
+async function requestHexGateways(h3, { signal } = {}) {
+  // `no-cache` revalidates: the default lets the browser keep an answer for hours.
+  const res = await apiFetch(`/v1/gateways/hex/${encodeURIComponent(h3)}`, signal, "no-cache");
+  const data = await parseJson(res);
+  throwIfApiError(res, data);
+  if (!Array.isArray(data)) throw new Error("Malformed Hotspot list");
+  const number = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  return {
+    truncated: data.length >= HEX_GATEWAYS_MAX && data[data.length - 1]?.status === 0,
+    rows: data
+      .filter((g) => g?.status === 0 && typeof g.address === "string" && g.address)
+      .map((g) => ({
+        address: g.address,
+        name: typeof g.name === "string" ? g.name : null,
+        makerId: isMakerId(g.maker?.id) ? g.maker.id : 0,
+        makerName: typeof g.maker?.name === "string" ? g.maker.name : null,
+        dataOnly: g.capabilities?.fullHotspot === false,
+        gainDbi: number(g.antenna?.gainDbi),
+        elevationM: number(g.antenna?.elevationM),
+      })),
+  };
+}
+
+/**
+ * The ACTIVE Hotspots asserted in one H3 cell: `{ rows, truncated }`. For a
+ * clicked spot of the manufacturer map, at most ten cells a click.
+ */
+export const fetchHexGateways = dedupeAsync(requestHexGateways, CACHE_TTL_MS, { signalIndex: 1, max: 200 });
