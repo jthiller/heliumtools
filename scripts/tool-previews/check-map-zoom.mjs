@@ -228,6 +228,8 @@ await run(
       await click('Zoom out');
       await sleep(SETTLE);
       await moved(page, 'after the wheel, - counts from there', wheeled, -1);
+      await wheelDuringEase(page, box, click);
+      await deadDoubleClick(page, box, click);
 
       // The page's own move does too.
       if (map.move) {
@@ -283,6 +285,12 @@ await run(
         const up = await camera(page);
         check('a click turns the map upright and flat, and nothing else', near(up.bearing, 0, 1e-6) && near(up.pitch, 0, 1e-6) && near(up.zoom, turned.zoom) && near(up.longitude, turned.longitude, 1e-6) && near(up.latitude, turned.latitude, 1e-6), `${show(up)}, bearing ${up.bearing}, pitch ${up.pitch}`);
         check('and it is gone again', (await north.count()) === 0);
+        await setView(page, { bearing: 40, pitch: 30 });
+        await north.focus();
+        await page.keyboard.press('Enter');
+        await sleep(SETTLE);
+        const focus = await page.evaluate(() => document.activeElement?.getAttribute('aria-label'));
+        check('by keyboard too, and the focus goes to -', (await north.count()) === 0 && focus === 'Zoom out', focus);
       } else check('no "Reset north" on this map, turned or not', (await north.count()) === 0);
 
       // The ends of the range: clicks past one are not saved up.
@@ -305,6 +313,41 @@ await run(
       if (name === 'multi-gateway') await windowCloses(page);
       check('no console errors', page.errors.length === 0, page.errors.join(' | ').slice(0, 400));
       await page.context().close();
+    }
+
+    // A wheel notch right behind a frame of a button's ease, with React still to
+    // render the frame: deck.gl has cleared the wheel's flags by the time it does.
+    // The frame is handed to the page here, because a real one is there to be
+    // caught only some of the time.
+    async function wheelDuringEase(page, box, click) {
+      await setView(page, AWAY);
+      const [x, y] = [box.x + box.width * 0.75, box.y + box.height * 0.4];
+      await click('Zoom in');
+      await page.evaluate(([clientX, clientY]) => {
+        const { deck, camera } = window.__map;
+        deck().props.onViewStateChange({ viewState: camera(), interactionState: { inTransition: true }, viewId: 'default-view' });
+        document.getElementById('deckgl-overlay').dispatchEvent(new WheelEvent('wheel', { deltaY: -240, clientX, clientY, bubbles: true, cancelable: true }));
+      }, [x, y]);
+      await sleep(SETTLE);
+      const left = await camera(page);
+      check("a wheel notch during a button's ease moves the map off its center", !near(left.longitude, AWAY.longitude, 0.01), show(left));
+      await click('Zoom in');
+      await sleep(SETTLE);
+      await moved(page, 'and + counts from there, not from where the button was going', left, 1);
+    }
+
+    // A double-click that can zoom no closer starts no transition, and deck.gl then
+    // keeps calling the map zoomed by the user until some transition ends.
+    async function deadDoubleClick(page, box, click) {
+      await setView(page, { ...AWAY, zoom: MAX_ZOOM });
+      const from = await camera(page);
+      await page.mouse.dblclick(box.x + box.width * 0.6, box.y + box.height * 0.4);
+      await sleep(SETTLE);
+      const at = await camera(page);
+      check('a double-click at the closest zoom changes nothing', near(at.zoom, from.zoom), show(at));
+      await click('Zoom out', 4);
+      await sleep(SETTLE);
+      await moved(page, 'after it, four quick ones on - still zoom out four levels', at, -4);
     }
 
     /** `end` is one level in from a frame of the move, and that frame was between its ends. */

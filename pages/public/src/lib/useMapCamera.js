@@ -29,7 +29,7 @@ export default function useMapCamera(initial, { heightOf, maxZoom = MAX_ZOOM } =
   options.current = { heightOf, maxZoom };
 
   const setViewState = useCallback((next) => setState((s) => setByPage(s, next)), []);
-  const onViewStateChange = useCallback((change) => setState((s) => setByDeck(s, change)), []);
+  const onViewStateChange = useCallback((change) => setState(setByDeck(change)), []);
   const zoomBy = useCallback((delta) => {
     const { heightOf: measure, maxZoom: max } = options.current;
     const how = { height: measure?.() || 1, maxZoom: max, duration: easeMs() };

@@ -733,8 +733,8 @@ export default memo(function FleetMap({
           instead of covering it. The column passes pointer events through to
           the map; only the panel takes them. */}
       <div className="pointer-events-none absolute inset-3 flex flex-col justify-between gap-3">
-        {/* Legend */}
-        <div className="flex shrink-0 flex-col gap-1 self-start rounded-lg bg-surface-raised/90 px-3 py-2 text-xs shadow-soft backdrop-blur">
+        {/* Legend. On a phone it wraps before it reaches the zoom buttons. */}
+        <div className="flex shrink-0 max-md:max-w-[calc(100%-48px)] flex-col gap-1 self-start rounded-lg bg-surface-raised/90 px-3 py-2 text-xs shadow-soft backdrop-blur">
           <LegendRow color={`rgb(${IOT_COLOR.join(",")})`} label="IoT" />
           <LegendRow color={`rgb(${MOBILE_COLOR.join(",")})`} label="Mobile" />
           {legend.inactive && <LegendRow color={`rgb(${INACTIVE_COLOR.join(",")})`} label="Inactive (IoT)" />}

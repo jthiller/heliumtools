@@ -53,30 +53,59 @@ const frame = (viewState, interaction = {}) => ({
 test("quick clicks add up from the goal, not from the frame the map is on", () => {
   let s = zoomedBy(at(START), 1, HOW);
   assert.deepEqual(s.viewState, { ...START, zoom: 6, transitionDuration: 200 });
-  s = setByDeck(s, frame({ zoom: 5.3 }));
+  s = setByDeck(frame({ zoom: 5.3 }))(s);
   s = zoomedBy(s, 1, HOW);
   s = zoomedBy(s, 1, HOW); // no frame in between
-  s = setByDeck(s, frame({ zoom: 6.1 }));
+  s = setByDeck(frame({ zoom: 6.1 }))(s);
   s = zoomedBy(s, -1, HOW);
   assert.equal(s.viewState.zoom, 7);
   assert.deepEqual([s.viewState.bearing, s.viewState.pitch], [-24, 52]);
 });
 
+/** The first report of a gesture, which says how it is to be eased. `interaction` is deck.gl's own object, passed by reference. */
+const gesture = (viewState, interaction, transitionDuration = 0) => ({
+  viewState: { ...frame(viewState).viewState, transitionDuration },
+  interactionState: interaction,
+});
+
 test("any move of the user's forgets the goal, in a transition or not", () => {
   const going = zoomedBy(at(START), 1, HOW);
   for (const by of ["isDragging", "isPanning", "isZooming", "isRotating"]) {
-    const s = setByDeck(going, frame({ zoom: 5.4 }, { [by]: true }));
-    assert.equal(zoomedBy(s, 1, HOW).viewState.zoom, 6.4, by);
+    for (const duration of [0, 300]) {
+      const s = setByDeck(gesture({ zoom: 5.4 }, { inTransition: true, [by]: true }, duration))(going);
+      assert.equal(zoomedBy(s, 1, HOW).viewState.zoom, 6.4, by);
+    }
   }
-  const still = setByDeck(going, { viewState: { ...START, zoom: 5.4 }, interactionState: { inTransition: false } });
+  const still = setByDeck({ viewState: { ...START, zoom: 5.4 }, interactionState: { inTransition: false } })(going);
   assert.equal(zoomedBy(still, 1, HOW).viewState.zoom, 6.4);
+});
+
+test("deck.gl's interaction state is not read after the call, when it has moved on", () => {
+  const going = zoomedBy(at(START), 1, HOW);
+  // The wheel: deck.gl clears the flags as soon as the callback returns.
+  const interaction = { inTransition: true, isZooming: true, isPanning: true };
+  const wheel = setByDeck(gesture({ zoom: 5.4 }, interaction));
+  Object.assign(interaction, { isZooming: false, isPanning: false });
+  assert.equal(zoomedBy(wheel(going), 1, HOW).viewState.zoom, 6.4);
+  // A frame, with the transition over before React gets to it.
+  const running = frame({ zoom: 5.9 });
+  const update = setByDeck(running);
+  running.interactionState.inTransition = false;
+  assert.equal(zoomedBy(update(going), 1, HOW).viewState.zoom, 7);
+});
+
+test("quick clicks add up after a double-click that had nowhere to go", () => {
+  let s = zoomedBy(at({ ...START, zoom: 20 }), -1, HOW);
+  // Its transition never started, so deck.gl never took its flags back.
+  s = setByDeck(frame({ zoom: 19.7 }, { isZooming: true, isPanning: true }))(s);
+  assert.equal(zoomedBy(s, -1, HOW).viewState.zoom, 18);
 });
 
 test("a camera with no interaction state is set exactly as given", () => {
   const going = zoomedBy(at(START), 1, HOW);
   const view = { longitude: -70, latitude: 10, zoom: 12.5, bearing: 30, pitch: 45, transitionDuration: 0 };
   for (const change of [{ viewState: view }, { viewState: view, interactionState: {} }]) {
-    const s = setByDeck(going, change);
+    const s = setByDeck(change)(going);
     assert.equal(s.viewState, view);
     assert.equal(zoomedBy(s, 1, HOW).viewState.zoom, 13.5);
   }
@@ -86,9 +115,9 @@ test("the page's own move forgets the goal, while it runs and after", () => {
   const going = zoomedBy(zoomedBy(at(START), 1, HOW), 1, HOW);
   const flown = setByPage(going, (v) => ({ ...v, longitude: 2, latitude: 41, zoom: 14, transitionDuration: 800 }));
   assert.deepEqual(flown.viewState, { ...START, longitude: 2, latitude: 41, zoom: 14, transitionDuration: 800 });
-  const during = zoomedBy(setByDeck(flown, frame({ longitude: 5, latitude: 45, zoom: 9 })), 1, HOW);
+  const during = zoomedBy(setByDeck(frame({ longitude: 5, latitude: 45, zoom: 9 }))(flown), 1, HOW);
   assert.deepEqual([during.viewState.longitude, during.viewState.latitude, during.viewState.zoom, during.viewState.transitionDuration], [5, 45, 10, 200]);
-  const after = zoomedBy(setByDeck(flown, frame({ longitude: 2, latitude: 41, zoom: 14 })), 1, HOW);
+  const after = zoomedBy(setByDeck(frame({ longitude: 2, latitude: 41, zoom: 14 }))(flown), 1, HOW);
   assert.deepEqual([after.viewState.longitude, after.viewState.zoom], [2, 15]);
   // Handed an object rather than an updater.
   assert.deepEqual(setByPage(going, START), at(START));
@@ -110,9 +139,9 @@ test("a click takes no easing over from an earlier move, and leaves none behind 
 test("north goes up without stopping a zoom, and a zoom goes on without stopping north", () => {
   let s = northUp(at(START), HOW);
   assert.deepEqual(s.viewState, { ...START, bearing: 0, pitch: 0, transitionDuration: 200 });
-  s = zoomedBy(setByDeck(s, frame({ bearing: -10, pitch: 20 })), 1, HOW);
+  s = zoomedBy(setByDeck(frame({ bearing: -10, pitch: 20 }))(s), 1, HOW);
   assert.deepEqual([s.viewState.bearing, s.viewState.pitch, s.viewState.zoom], [0, 0, 6]);
-  s = northUp(setByDeck(zoomedBy(at(START), 1, HOW), frame({ zoom: 5.2 })), HOW);
+  s = northUp(setByDeck(frame({ zoom: 5.2 }))(zoomedBy(at(START), 1, HOW)), HOW);
   assert.deepEqual([s.viewState.bearing, s.viewState.pitch, s.viewState.zoom], [0, 0, 6]);
   // A map that never named its bearing and pitch is upright already.
   const flat = at({ longitude: 8, latitude: 48, zoom: 5 });

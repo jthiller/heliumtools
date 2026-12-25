@@ -40,7 +40,7 @@ Merged shape:   { entityKey, networks: ["iot", "mobile"], networkDetails: { iot:
 
 - The camera is `../lib/useMapCamera.js`. The fits, the fly-to and Clear go through its `setViewState`, and deck.gl's frames through its `onViewStateChange`, so a click on a zoom button always counts from where the map is, or from where the last click is taking it.
 - The buttons are the shared `../components/MapZoomControl.jsx`: top right on desktop, across from the sidebar; top left on phones, 44 px each, clear of the sheet. MapLibre's `NavigationControl` does nothing here, since deck.gl owns the camera.
-- A right-button drag turns and tilts this map. While it is turned or tilted, "Reset north" follows the two zoom buttons and sets it upright.
+- A right-button drag turns and tilts this map. While it is turned or tilted, "Reset north" follows the two zoom buttons and sets it upright. It goes away once the map is, and hands the keyboard's focus to "Zoom out".
 - Checked headlessly by `scripts/tool-previews/check-map-zoom.mjs` (its header has the commands).
 
 ## Flows

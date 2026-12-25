@@ -39,13 +39,26 @@ export function setByPage(state, next) {
 }
 
 /**
- * A camera from deck.gl's `onViewStateChange`, taken exactly as given. Only a frame
- * of a transition the user is not driving leaves the goal standing. Without an
- * `interactionState` it is somebody placing the map, not a frame.
+ * Whether what deck.gl's `onViewStateChange` was called with is a frame of a
+ * transition under way, rather than the user's own move. A gesture says how it is to
+ * be eased (`transitionDuration`, 0 for at once) and a frame does not.
+ * `interactionState`'s flags can't tell them apart: a double-click at the closest
+ * zoom leaves `isZooming` set for the whole of the next transition.
  */
-export function setByDeck(state, { viewState, interactionState: i }) {
-  const byUser = i?.isDragging || i?.isPanning || i?.isZooming || i?.isRotating;
-  return { viewState, goal: i?.inTransition && !byUser ? state.goal : null };
+export const isTransitionFrame = ({ viewState, interactionState }) =>
+  Boolean(interactionState?.inTransition) && viewState.transitionDuration === undefined;
+
+/**
+ * A camera from deck.gl's `onViewStateChange`, taken exactly as given: returns the
+ * updater to hand to React. Only a frame of a transition leaves the goal standing.
+ * Without an `interactionState` it is somebody placing the map, not a frame.
+ * deck.gl goes on writing to that object once the call returns, so it is read here
+ * and never inside the updater, which React may run later.
+ */
+export function setByDeck(change) {
+  const { viewState } = change;
+  const keep = isTransitionFrame(change);
+  return (state) => ({ viewState, goal: keep ? state.goal : null });
 }
 
 // Ease to `goal`. The rest of the view state stays, less how some earlier move was

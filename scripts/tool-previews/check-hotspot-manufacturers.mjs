@@ -372,6 +372,18 @@ await run(
           await sleep(500);
           same(T(`four quick clicks on ${name} are four levels`), Math.round((await camera(page)).zoom * 100) / 100, want);
         }
+        // Also after a double-click that can go no closer, which leaves deck.gl calling the map zoomed by the user.
+        await setView(page, { longitude: 0, latitude: 30, zoom: 18 });
+        await page.mouse.dblclick(900, 500);
+        await sleep(500);
+        const out = await page.getByRole('button', { name: 'Zoom out' }).boundingBox();
+        for (let i = 0; i < 4; i++) {
+          await page.mouse.click(out.x + out.width / 2, out.y + out.height / 2);
+          await sleep(40);
+        }
+        await sleep(500);
+        same(T('four quick clicks out are four levels after a double-click with nowhere to go'), Math.round((await camera(page)).zoom * 100) / 100, 14);
+        await setView(page, { longitude: 0, latitude: 30, zoom: 4 });
         // A drag in between ends the buttons' own count.
         await page.getByRole('button', { name: COPY.zoomIn }).click();
         await page.mouse.move(900, 500);

@@ -153,7 +153,7 @@ re-implementing on-chain logic.
   `setViewState`. A click on a button is the user's zoom, so like a drag or the
   wheel it uses up the selection's one positions ease (`zoomByButton`). On phones
   the selected Hotspot's panel is as wide as the map, so its height is capped to
-  stay below the buttons. Checked headlessly by
+  stay below the buttons, and the legend's width to stay beside them. Checked headlessly by
   `scripts/tool-previews/check-map-zoom.mjs`.
 - `pages/public/src/wallet-dashboard/cards/*.jsx` — one component per bento tile.
 - `pages/public/src/wallet-dashboard/useFleetIotStatus.js` — progressive

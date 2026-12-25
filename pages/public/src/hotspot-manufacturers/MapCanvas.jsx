@@ -8,6 +8,7 @@ import { DeckGL } from "@deck.gl/react";
 import { MapView } from "@deck.gl/core";
 import { ScatterplotLayer } from "@deck.gl/layers";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { isTransitionFrame } from "../lib/mapZoom.js";
 import { prefersReducedMotion } from "../lib/useReducedMotion.js";
 import MapZoomControl from "../components/MapZoomControl.jsx";
 import { COPY } from "./copy.js";
@@ -105,12 +106,14 @@ const MapCanvas = forwardRef(function MapCanvas(
   );
 
   const handleViewStateChange = useCallback(
-    ({ viewState: next, interactionState }) => {
+    (change) => {
+      const { viewState: next, interactionState } = change;
       // The controller can still turn the map from the keyboard (a modifier and an
       // arrow). The page's measurements assume north up and no tilt.
       if (next.pitch || next.bearing) return;
       const byUser = interactionState?.isDragging || interactionState?.isZooming || interactionState?.isPanning;
-      if (byUser) zoomGoal.current = null;
+      // deck.gl can leave those flags set through a button's own transition.
+      if (byUser && !isTransitionFrame(change)) zoomGoal.current = null;
       if (interactionState?.inTransition) {
         setViewState(next);
         return;
