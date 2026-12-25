@@ -84,6 +84,7 @@ function makerRow(fold, makers) {
       dataOnly: m.dataOnly,
       withTraffic: m.withTraffic,
       about: entry?.about ?? null,
+      byName: !!fold && !entry, // folded by alsoNamed, not by address
     };
   });
   const [first] = members;

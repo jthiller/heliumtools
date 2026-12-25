@@ -438,10 +438,10 @@ export function ManufacturerPanel({
       <div className="px-4 pt-3">
         <div className="flex items-baseline justify-between gap-2">
           <SectionLabel id={labelId}>{COPY.manufacturers}</SectionLabel>
-          <Tooltip content={COPY.help}>
+          <Tooltip content={COPY.help(rows)}>
             <button
               type="button"
-              aria-label={`${COPY.helpTrigger} ${COPY.help}`}
+              aria-label={`${COPY.helpTrigger} ${COPY.help(rows)}`}
               className={`cursor-help rounded text-[11px] text-content-secondary underline decoration-dotted underline-offset-2 hover:text-content ${FOCUS}`}
             >
               {COPY.helpTrigger}

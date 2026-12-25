@@ -6,8 +6,12 @@ const NBSP = "\u00a0";
 const longDay = (day) => fmtDay(day, { year: true });
 const hotspots = (n) => `${fmtCount(n)} ${n === 1 ? "Hotspot" : "Hotspots"}`;
 const FILTER_TYPES = { all: "Full and data-only", full: "Full only", "data-only": "Data-only" };
+/** What a manufacturer is here. The second is for an index with a collection folded in by name (FOLDS' alsoNamed), so today an MNTD one. */
 const HELP =
   "Here, a Hotspot's manufacturer comes from the on-chain collection it was issued into. Two collections are counted with the manufacturer behind them: CalChip Connect, a distributor of RAKwireless Hotspots, with RAKwireless, and Migrated Helium Hotspot with Helium Inc. Any other collection is listed under its own name, which can be a company, a distributor or a program.";
+const HELP_WITH_MNTD =
+  "Here, a Hotspot's manufacturer comes from the on-chain collection it was issued into. Some collections are counted with the manufacturer behind them: CalChip Connect, a distributor of RAKwireless Hotspots, and MNTD with RAKwireless, and Migrated Helium Hotspot with Helium Inc. Any other collection is listed under its own name, which can be a company, a distributor or a program.";
+const help = (rows) => (rows.some((r) => r.foldedIn.some((m) => m.byName)) ? HELP_WITH_MNTD : HELP);
 
 /** What a row that covers several collections includes, or null for one that doesn't. */
 const foldNote = ({ name, located, members, foldedIn }) => {
@@ -46,7 +50,8 @@ export const COPY = {
 
   manufacturers: "Manufacturers",
   helpTrigger: "What is a manufacturer?",
-  help: HELP,
+  /** `rows` is buildRows(index). */
+  help,
   scope: "Count Hotspots in",
   scopes: { network: "Network", view: "In view" },
   /** The line above the share bar. `total` is every dot that passes the filters, `located` every dot. */
@@ -99,7 +104,7 @@ export const COPY = {
         "1 Hotspot on the map has no manufacturer on record and is listed as Unknown.",
         "Hotspots on the map have no manufacturer on record and are listed as Unknown.",
       ) ?? "Every Hotspot on the map has a manufacturer on record.",
-      HELP,
+      help(rows),
       ...rows.map(foldNote),
       "Other names are the collections' names on chain, and no other collections are counted together, so related companies can have separate rows.",
       "Data-only in the list is an on-chain collection. The Type filter uses each Hotspot's own record, so the two counts can differ.",

@@ -581,7 +581,7 @@ await run(
           await shot(page, `folds-${where}-notes`);
           await page.getByRole('button', { name: new RegExp(`^${COPY.helpTrigger.replace('?', '\\?')}`) }).focus();
           await page.getByRole('tooltip').waitFor();
-          same(T('the help says it too'), await page.getByRole('tooltip').innerText(), COPY.help);
+          same(T('the help says it too'), await page.getByRole('tooltip').innerText(), COPY.help(rows));
           await sleep(200);
           await shot(page, `folds-${where}-help`);
           await pageDone(page, where);

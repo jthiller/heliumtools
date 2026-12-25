@@ -87,6 +87,23 @@ test("the notes say what each manufacturer with several collections includes, by
   assert.deepEqual(said(4, 40)[0], "RAKwireless includes the MNTD collection: 12 of its 9,958 Hotspots on the map.", "and nothing about a distributor that isn't there");
 });
 
+test("the help names an MNTD collection once there is one", () => {
+  const helpFor = (...more) => {
+    const from = { ...index, makers: [...index.makers, ...more.map((m) => ({ active: 2, located: 2, dataOnly: 0, withTraffic: 0, ...m }))] };
+    const said = COPY.help(buildRows(from));
+    assert.ok(notesOf(from).includes(said), "the notes say the same");
+    return said;
+  };
+  const today = helpFor();
+  assert.match(today, /Two collections are counted with the manufacturer behind them: CalChip Connect, .* and Migrated Helium Hotspot with Helium Inc\./);
+  assert.doesNotMatch(today, /MNTD/);
+  assert.equal(helpFor({ id: 41, collection: "y", name: "Mountaineer" }), today);
+  const later = helpFor({ id: 40, collection: "x", name: "MNTD" });
+  assert.match(later, /Some collections are counted .* and MNTD with RAKwireless, and Migrated Helium Hotspot with Helium Inc\./);
+  assert.doesNotMatch(later, /Two collections/);
+  assert.doesNotMatch(later, NEVER);
+});
+
 test("a row and a clicked Hotspot name the collections they include", () => {
   assert.equal(COPY.foldedIn(["CalChip Connect"]), "with CalChip Connect");
   assert.equal(COPY.foldedIn(["CalChip Connect", "MNTD"]), "with CalChip Connect and MNTD");
