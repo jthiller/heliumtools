@@ -66,7 +66,7 @@ export const hexToBytes = (hex) => Uint8Array.from(hex.match(/../g), (h) => pars
 
 // ---- a build ----
 
-/** Manufacturers as GET /v1/iot/makers listed them on Dec 24, 2026: the eight with a color of their own, then some others. */
+/** Manufacturers as GET /v1/iot/makers listed them on Dec 24, 2026: the seven with a color of their own and the collection folded into one of them, then some others, the two that make up Helium Inc among them. */
 export const MAKERS = [
   { id: 1, collection: "ACe5VywkVxwcx32eUL5cwKjZ58xAbUhWYo6tx4MpfKsV", name: "SenseCAP" },
   { id: 2, collection: "3hCnRKCDDwjrjT9xSKnUf6wQW1k5CwiHwVs57Syh4LPc", name: "Bobcat" },
@@ -79,6 +79,8 @@ export const MAKERS = [
   { id: 5, collection: "HLAXbtQBhg3SqhhA1RKi3xYfUcXFSRgkPgsthCY5mNbS", name: "Linxdot" },
   { id: 9, collection: "8ajV5vxmLSq7gj43DyAxPQ1TUSHZjHGmhASPg7z32rtB", name: "Mimiq" },
   { id: 18, collection: "6A3cDb6VNr2y4eThxsD6aidVV4pz3Uj3yehRbGN6btdB", name: "Kerlink" },
+  { id: 17, collection: "DPQoDabxRpSkEghEzABHgGnrsE28jsLJPPndnMJPcqub", name: "Helium Inc" },
+  { id: 20, collection: "9MaWh59en5ibhtKnF66ti57bEy8TAMjqrP2fYg9LqPuL", name: "Migrated Helium Hotspot" },
   { id: 35, collection: "GQ8CN2jaNaBfqddfJoSTmT5VhrbhezbjvaFb7etVfjsj", name: "DATAONLY" },
 ];
 
@@ -211,10 +213,13 @@ const NAMES = ["Amber Oak Finch", "Brave Tin Otter", "Calm Fern Heron", "Dusty P
 const at = (lat, lng, maker, dataOnly, delivered, extra) => ({ lat, lng, maker, dataOnly: !!dataOnly, delivered: !!delivered, gainDbi: 4, elevationM: 6, ...extra });
 const LONDON = [51.508468, -0.128533];
 const PARIS = [48.8566, 2.3522];
+const ROME = [41.8902, 12.4922];
+const LISBON = [38.7223, -9.1393];
 
 /**
- * All eight colored manufacturers, three small ones, DATAONLY and no maker;
- * shared cells in London and Paris; both sides of the 180th meridian; all four
+ * All seven colored manufacturers, four small ones, DATAONLY and no maker; both
+ * collections of RAKwireless in one cell in Rome and both of Helium Inc in one in
+ * Lisbon; shared cells in London and Paris too; both sides of the 180th meridian; all four
  * flag pairs; one unlocated Hotspot and one at null island.
  */
 export const HOTSPOTS = [
@@ -250,4 +255,9 @@ export const HOTSPOTS = [
   at(64.1466, -21.9426, 3, 0, 1),
   at(null, null, 2, 0, 0),
   at(0, 0, 1, 0, 0),
+  at(...ROME, 3, 0, 1),
+  at(...ROME, 4, 0, 0),
+  at(...LISBON, 20, 1, 1),
+  at(...LISBON, 17, 0, 0),
+  at(38.7369, -9.1427, 20, 0, 0),
 ].map((h, i) => ({ address: `11fixture${String(i).padStart(3, "0")}`, name: NAMES[i % NAMES.length], ...h }));

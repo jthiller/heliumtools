@@ -1,5 +1,5 @@
 // Hotspot Manufacturers (/hotspot-manufacturers): every active, located Hotspot
-// as one dot, colored by the on-chain collection it was issued into.
+// as one dot, colored by manufacturer: the on-chain collection it was issued into.
 // Docs: ./CLAUDE.md.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -117,7 +117,7 @@ export default function HotspotManufacturers() {
   const slotOf = useMemo(() => slotLookup(rows), [rows]);
   const picked = useMemo(() => {
     const fitted = fitPicks(storedPicked?.picks ?? seed.picks, rows);
-    return storedPicked && fitted.length === storedPicked.picks.length ? storedPicked : nextPicked(storedPicked, fitted, rows);
+    return storedPicked && String(fitted) === String(storedPicked.picks) ? storedPicked : nextPicked(storedPicked, fitted, rows);
   }, [storedPicked, seed, rows]);
   const { picks, accents } = picked;
   const unknownPicked = picks.includes(UNKNOWN_KEY);
@@ -429,7 +429,7 @@ export default function HotspotManufacturers() {
                 <>
                   <div className="border-t border-border-muted">{manufacturers}</div>
                   <div className="border-t border-border-muted px-4 py-3">{filters}</div>
-                  <AboutData index={index} />
+                  <AboutData index={index} rows={rows} />
                 </>
               )}
             </div>
@@ -448,7 +448,7 @@ export default function HotspotManufacturers() {
                 // taller and the sidebar scroll.
                 <div className="pointer-events-auto flex flex-1 flex-col rounded-xl bg-surface-raised shadow-soft">
                   {manufacturers}
-                  <AboutData index={index} />
+                  <AboutData index={index} rows={rows} />
                 </div>
               )}
             </div>

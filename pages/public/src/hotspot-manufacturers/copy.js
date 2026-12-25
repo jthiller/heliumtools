@@ -6,8 +6,23 @@ const NBSP = "\u00a0";
 const longDay = (day) => fmtDay(day, { year: true });
 const hotspots = (n) => `${fmtCount(n)} ${n === 1 ? "Hotspot" : "Hotspots"}`;
 const FILTER_TYPES = { all: "Full and data-only", full: "Full only", "data-only": "Data-only" };
+/** What a manufacturer is here. The second is for an index with a collection folded in by name (FOLDS' alsoNamed), so today an MNTD one. */
 const HELP =
-  "Here, a Hotspot's manufacturer is the on-chain collection it was issued into. That can be the company that built it, a distributor or a program.";
+  "Here, a Hotspot's manufacturer comes from the on-chain collection it was issued into. Two collections are counted with the manufacturer behind them: CalChip Connect, a distributor of RAKwireless Hotspots, with RAKwireless, and Migrated Helium Hotspot with Helium Inc. Any other collection is listed under its own name, which can be a company, a distributor or a program.";
+const HELP_WITH_MNTD =
+  "Here, a Hotspot's manufacturer comes from the on-chain collection it was issued into. Some collections are counted with the manufacturer behind them: CalChip Connect, a distributor of RAKwireless Hotspots, and MNTD with RAKwireless, and Migrated Helium Hotspot with Helium Inc. Any other collection is listed under its own name, which can be a company, a distributor or a program.";
+const help = (rows) => (rows.some((r) => r.foldedIn.some((m) => m.byName)) ? HELP_WITH_MNTD : HELP);
+
+/** What a row that covers several collections includes, or null for one that doesn't. */
+const foldNote = ({ name, located, members, foldedIn }) => {
+  if (members.length < 2) return null;
+  const counts = foldedIn.map((m, i) =>
+    i === 0
+      ? `${name} includes the ${m.name} collection: ${fmtCount(m.located)} of its ${hotspots(located)} on the map.`
+      : `It also includes the ${m.name} collection: ${fmtCount(m.located)} of the ${fmtCount(located)}.`,
+  );
+  return [...counts, ...foldedIn.map((m) => m.about)].filter(Boolean).join(" ");
+};
 
 export const COPY = {
   title: "Hotspot Manufacturers",
@@ -35,7 +50,8 @@ export const COPY = {
 
   manufacturers: "Manufacturers",
   helpTrigger: "What is a manufacturer?",
-  help: HELP,
+  /** `rows` is buildRows(index). */
+  help,
   scope: "Count Hotspots in",
   scopes: { network: "Network", view: "In view" },
   /** The line above the share bar. `total` is every dot that passes the filters, `located` every dot. */
@@ -55,6 +71,8 @@ export const COPY = {
   showOthers: "Show other manufacturers",
   hideOthers: "Hide other manufacturers",
   networkShare: (share) => `network ${share}`,
+  /** After a manufacturer's name, the collections counted in it besides its own: "with CalChip Connect". */
+  foldedIn: (names) => `with ${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ` : ""}${names.at(-1)}`,
   /** A row as one sentence, for a screen reader. */
   row: ({ name, count, share, networkShare }) => {
     if (count === null) return name;
@@ -66,8 +84,8 @@ export const COPY = {
   fitMap: "Fit map",
 
   about: "About this data",
-  /** The notes, less those whose count is zero. The last one's source is linked by the component. */
-  aboutNotes: (index) => {
+  /** The notes, less those whose count is zero. `rows` is buildRows(index). The last one's source is linked by the component. */
+  aboutNotes: (index, rows) => {
     const { active, located, unlocated, nullIsland, noRecord } = index.totals;
     const unknown = index.unresolved.located;
     const one = (n, singular, plural) => (n === 0 ? null : n === 1 ? singular : `${fmtCount(n)} ${plural}`);
@@ -86,8 +104,9 @@ export const COPY = {
         "1 Hotspot on the map has no manufacturer on record and is listed as Unknown.",
         "Hotspots on the map have no manufacturer on record and are listed as Unknown.",
       ) ?? "Every Hotspot on the map has a manufacturer on record.",
-      HELP,
-      "Names are the collections' names on chain. Collections are not merged, so related companies can have separate rows.",
+      help(rows),
+      ...rows.map(foldNote),
+      "Other names are the collections' names on chain, and no other collections are counted together, so related companies can have separate rows.",
       "Data-only in the list is an on-chain collection. The Type filter uses each Hotspot's own record, so the two counts can differ.",
       index.traffic
         ? `The Traffic filter covers the ${index.traffic.windowDays} days through ${longDay(index.traffic.dataThrough)} (UTC). Delivered means at least one packet reached a network operator.`
@@ -110,6 +129,8 @@ export const COPY = {
     difference: (day) => `This list is live and the map is from ${longDay(day)}, so they can differ.`,
     traffic: () => "This list includes Hotspots with and without traffic.",
   },
+  /** A Hotspot's manufacturer, with its own collection when that is one folded into the manufacturer's row. */
+  spotManufacturer: (name, collection) => (collection ? `${name} (${collection} collection)` : name),
   /** "Full Hotspot. Antenna 4 dBi, 4 m" */
   spotDetail: ({ dataOnly, gainDbi, elevationM }) => {
     const kind = dataOnly ? "Data-only Hotspot." : "Full Hotspot.";

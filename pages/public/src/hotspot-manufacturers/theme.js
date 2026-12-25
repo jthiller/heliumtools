@@ -8,12 +8,12 @@
 /**
  * The manufacturers with a color of their own, by collection address: never by
  * rank, name or id, so a color can't move when the counts do. The order here
- * means nothing; rows are ordered by data.js.
+ * means nothing; rows are ordered by data.js. A collection folded into another
+ * manufacturer's row (data.js FOLDS) has that row's color, so it isn't here.
  */
 export const COLORED_MAKERS = [
   { collection: "3hCnRKCDDwjrjT9xSKnUf6wQW1k5CwiHwVs57Syh4LPc", light: "#3d6af0", dark: "#3a8ef8" }, // Bobcat: blue
   { collection: "ACe5VywkVxwcx32eUL5cwKjZ58xAbUhWYo6tx4MpfKsV", light: "#d35000", dark: "#fa8a12" }, // SenseCAP: orange
-  { collection: "8ckXtbcXATAwk5kz4aMBaxWreyHZ26pHtLkNhzE9NPMz", light: "#006648", dark: "#2ac276" }, // CalChip Connect: deep green
   { collection: "FC2daoG1bnBPHGBypxPLb8hU8dtQdx7cYYsU9RR4eYmf", light: "#1a8c3a", dark: "#8afdd3" }, // RAKwireless: bright green / mint
   { collection: "4AXVcPkJ2ihztrJaYmaBPw6vZvQtnhog48us4gApwoh8", light: "#b43eb2", dark: "#ba58bf" }, // Nebra Ltd: magenta
   { collection: "Ds6X17RFTwg9DjPZgcg1FTCsrBpH42tqHpjrAzrUq3mq", light: "#6b4a00", dark: "#efd015" }, // Browan/MerryIoT: brown / yellow
@@ -25,7 +25,7 @@ export const COLORED_MAKERS = [
 export const OTHER = { light: "#747a82", dark: "#8b9097" };
 /** No manufacturer on record. Fainter than OTHER on both maps, so darker on the dark one. */
 export const UNKNOWN = { light: "#9aa1a9", dark: "#6a717a" };
-/** Lent to other manufacturers while they are selected. Weaker apart than the eight: never promote one to a fixed color. */
+/** Lent to other manufacturers while they are selected. Weaker apart than the seven: never promote one to a fixed color. */
 export const ACCENTS = [
   { light: "#00789d", dark: "#8bddfd" }, // cyan
   { light: "#1c1917", dark: "#ffffff" }, // ink

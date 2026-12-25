@@ -91,11 +91,28 @@ test("the summary lists manufacturers most active first, from the index alone", 
   assert.deepEqual(out.trafficWindow, { dataThrough: "2026-12-23", windowDays: 30 });
   assert.deepEqual(out.totals, build.index.totals);
   assert.deepEqual(out.unresolved, build.index.unresolved);
+  const active = (id) => build.index.makers.find((m) => m.id === id).active;
+  const folded = { 4: 3, 17: 20 }; // a manufacturer's own collection -> the one counted with it
   assert.deepEqual(
     out.manufacturers.map((m) => [m.id, m.active]),
-    build.index.makers.map((m) => [m.id, m.active]),
+    build.index.makers
+      .filter((m) => ![3, 20].includes(m.id))
+      .map((m) => [m.id, m.active + (folded[m.id] ? active(folded[m.id]) : 0)])
+      .sort((a, b) => b[1] - a[1] || a[0] - b[0]),
   );
-  assert.equal(out.manufacturerCount, build.index.makers.length);
+  assert.equal(out.manufacturerCount, build.index.makers.length - 2);
+  assert.equal(out.manufacturers.reduce((n, m) => n + m.active, out.unresolved.active), out.totals.known);
+  for (const m of out.manufacturers) {
+    assert.deepEqual(
+      m.collections,
+      folded[m.id] &&
+        [m.id, folded[m.id]].map((id) => {
+          const { name, collection, active: n, located: dots } = build.index.makers.find((x) => x.id === id);
+          return { id, onChainName: name, collection, active: n, located: dots };
+        }),
+      m.name,
+    );
+  }
   const dataOnly = out.manufacturers.find((m) => m.id === 35);
   assert.equal(dataOnly.name, "Data-only");
   assert.equal(dataOnly.onChainName, "DATAONLY");
@@ -162,7 +179,17 @@ test("show sets every filter on every call, and an omitted one is its default", 
   // The group stands for its members.
   const group = read(await show.execute({ manufacturers: [18, 2], others: true }));
   assert.match(group.url, /\?makers=2,other&at=/);
-  assert.equal(group.hotspotsShown, located.filter((h) => [2, 5, 9, 18, 35].includes(h.maker)).length);
+  assert.equal(group.hotspotsShown, located.filter((h) => [2, 5, 9, 17, 18, 20, 35].includes(h.maker)).length);
+
+  // Any collection's id is its manufacturer's.
+  const rak = read(await show.execute({ manufacturers: [3] }));
+  assert.deepEqual(rak.manufacturers.map((m) => [m.id, m.name, m.hotspots]), [[4, "RAKwireless", located.filter((h) => [3, 4].includes(h.maker)).length]]);
+  assert.match(rak.url, /\?makers=4&at=/);
+});
+
+test("an area is counted by manufacturer, not by collection", async () => {
+  const rome = read(await expose("count-manufacturers-in-area").execute({ area: [12, 41, 13, 42] }));
+  assert.deepEqual(rome.manufacturers.map((m) => [m.id, m.name, m.hotspots, m.share]), [[4, "RAKwireless", 2, 1]]);
 });
 
 test("show frames the area and, in view, counts what that camera shows clear of the panels", async () => {

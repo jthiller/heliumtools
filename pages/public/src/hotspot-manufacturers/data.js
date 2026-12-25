@@ -21,6 +21,41 @@ import {
 export const OTHER_KEY = "other";
 export const UNKNOWN_KEY = 0;
 
+/**
+ * The manufacturers counted over several on-chain collections, and the only
+ * place that says so: rows, names, colors, picks, notes and the agent tools all
+ * follow from this. By collection address. The first collection is the
+ * manufacturer's own, whose color the row has and whose id is its key; the others
+ * are folded into it, each with its name on chain (used only until the API has
+ * read it) and, when there is more to say in the notes, `about`: a whole sentence
+ * about that collection, never one built from a pattern. `alsoNamed` folds a
+ * collection whose address isn't known yet by its name on chain.
+ */
+export const FOLDS = [
+  {
+    name: "RAKwireless",
+    collections: [
+      { collection: "FC2daoG1bnBPHGBypxPLb8hU8dtQdx7cYYsU9RR4eYmf", name: "RAKwireless" },
+      {
+        collection: "8ckXtbcXATAwk5kz4aMBaxWreyHZ26pHtLkNhzE9NPMz",
+        name: "CalChip Connect",
+        about: "CalChip Connect was a distributor of RAKwireless Hotspots.",
+      },
+    ],
+    alsoNamed: /^mntd\b/i, // MNTD is RAKwireless too. No such collection as of December 2026.
+  },
+  {
+    name: "Helium Inc",
+    collections: [
+      { collection: "DPQoDabxRpSkEghEzABHgGnrsE28jsLJPPndnMJPcqub", name: "Helium Inc" },
+      { collection: "9MaWh59en5ibhtKnF66ti57bEy8TAMjqrP2fYg9LqPuL", name: "Migrated Helium Hotspot" },
+    ],
+  },
+];
+
+const listedIn = (fold, m) => fold.collections.findIndex((c) => c.collection === m.collection);
+const foldOf = (m) => FOLDS.find((fold) => listedIn(fold, m) >= 0 || fold.alsoNamed?.test((m.name ?? "").trim()));
+
 const COLOR_INDEX = new Map(COLORED_MAKERS.map((m, i) => [m.collection, i]));
 const GROUP_ORDER = { colored: 0, other: 1, unknown: 2 };
 
@@ -30,32 +65,65 @@ function displayName(chainName) {
   return chainName === "DATAONLY" ? "Data-only" : chainName;
 }
 
+/** One count over a row's collections, null when the index doesn't have it (`withTraffic` without traffic data). */
+const total = (members, key) => members.reduce((n, m) => (n === null || m[key] === null ? null : n + m[key]), 0);
+
+/** One manufacturer's row from the collections the index lists for it. `fold` is its FOLDS entry, if it has one. */
+function makerRow(fold, makers) {
+  const rank = (m) => (listedIn(fold, m) + 1 || Infinity);
+  const listed = fold ? [...makers].sort((a, b) => (rank(a) === rank(b) ? a.id - b.id : rank(a) - rank(b))) : makers;
+  const members = listed.map((m) => {
+    const entry = fold?.collections[listedIn(fold, m)];
+    return {
+      id: m.id,
+      chainName: m.name,
+      name: m.name === null && entry ? entry.name : displayName(m.name),
+      collection: m.collection,
+      active: m.active,
+      located: m.located,
+      dataOnly: m.dataOnly,
+      withTraffic: m.withTraffic,
+      about: entry?.about ?? null,
+      byName: !!fold && !entry, // folded by alsoNamed, not by address
+    };
+  });
+  const [first] = members;
+  const own = fold?.collections[0].collection ?? first.collection;
+  const name = fold?.name ?? first.name;
+  const colorIndex = COLOR_INDEX.get(own) ?? null;
+  return {
+    id: first.id,
+    key: first.id,
+    chainName: first.chainName,
+    name,
+    collection: first.collection,
+    group: colorIndex === null ? "other" : "colored",
+    colorIndex,
+    active: total(members, "active"),
+    located: total(members, "located"),
+    dataOnly: total(members, "dataOnly"),
+    withTraffic: total(members, "withTraffic"),
+    members,
+    foldedIn: members.filter((m) => m.collection !== own),
+    search: [name, ...members.map((m) => m.chainName ?? m.name)].join("\n").toLowerCase(),
+  };
+}
+
 /**
  * One row per manufacturer in list order: those with a color of their own, then
  * the others, each most dots first (ties by id), then Unknown, always last and
  * present even at zero. `slot` is the row's position and what every per-dot
  * array and count is keyed by. The order is fixed for as long as the index is:
  * no filter or scope moves a row.
+ *
+ * `members` are the on-chain collections counted in the row, usually one, and
+ * `foldedIn` those besides the manufacturer's own (FOLDS). A folded row is there
+ * when the index lists any of its collections, and always under its own name.
  */
 export function buildRows(index) {
-  const rows = index.makers.map((m) => {
-    const colorIndex = COLOR_INDEX.get(m.collection) ?? null;
-    const name = displayName(m.name);
-    return {
-      id: m.id,
-      key: m.id,
-      chainName: m.name,
-      name,
-      collection: m.collection,
-      group: colorIndex === null ? "other" : "colored",
-      colorIndex,
-      active: m.active,
-      located: m.located,
-      dataOnly: m.dataOnly,
-      withTraffic: m.withTraffic,
-      search: `${name}\n${m.name ?? ""}`.toLowerCase(),
-    };
-  });
+  const folded = FOLDS.map((fold) => [fold, index.makers.filter((m) => foldOf(m) === fold)]).filter(([, makers]) => makers.length > 0);
+  const alone = index.makers.filter((m) => !foldOf(m)).map((m) => [null, [m]]);
+  const rows = [...folded, ...alone].map(([fold, makers]) => makerRow(fold, makers));
   rows.sort((a, b) => GROUP_ORDER[a.group] - GROUP_ORDER[b.group] || b.located - a.located || a.id - b.id);
   rows.push({
     id: UNKNOWN_KEY,
@@ -66,19 +134,21 @@ export function buildRows(index) {
     group: "unknown",
     colorIndex: null,
     ...index.unresolved,
+    members: [],
+    foldedIn: [],
     search: "unknown",
   });
   return rows.map((row, slot) => ({ slot, ...row }));
 }
 
-/** Maker id to slot. An id the index doesn't list reads as Unknown. */
+/** Maker id to slot, for every collection of every row. An id the index doesn't list reads as Unknown. */
 export function slotLookup(rows) {
   const slotOf = new Uint16Array(65536).fill(rows.length - 1);
-  for (const row of rows) slotOf[row.id] = row.slot;
+  for (const row of rows) for (const m of row.members) slotOf[m.id] = row.slot;
   return slotOf;
 }
 
-/** The rows a search finds, in list order: any part of the display or the chain name. */
+/** The rows a search finds, in list order: any part of the row's name or of a collection's in it. */
 export function searchRows(rows, query) {
   const q = query.trim().toLowerCase();
   return q ? rows.filter((row) => row.search.includes(q)) : rows;
@@ -103,12 +173,16 @@ export function togglePick(picks, key, rows) {
   return [...(members.has(key) ? picks.filter((k) => k !== OTHER_KEY) : picks), key];
 }
 
-/** Picks from a URL or an agent, fitted to the index: unknown keys and repeats dropped, the group over its members. */
+/**
+ * Picks from a URL or an agent, fitted to the index: the id of any collection in
+ * a row picks that row, unknown keys and repeats are dropped, and the group wins
+ * over its members.
+ */
 export function fitPicks(picks, rows) {
   const members = membersOfOther(rows);
-  const known = new Set([OTHER_KEY, ...rows.map((r) => r.key)]);
+  const keyOf = new Map([[OTHER_KEY, OTHER_KEY], ...rows.flatMap((r) => [[r.key, r.key], ...r.members.map((m) => [m.id, r.key])])]);
   const group = picks.includes(OTHER_KEY);
-  return [...new Set(picks)].filter((k) => known.has(k) && !(group && members.has(k))).slice(0, MAX_PICKS);
+  return [...new Set(picks.map((k) => keyOf.get(k)))].filter((k) => k !== undefined && !(group && members.has(k))).slice(0, MAX_PICKS);
 }
 
 /** Per slot, whether the picks include it. "other" covers the group, not Unknown. */
@@ -736,7 +810,7 @@ export function writeUrlState({ picks = [], type = TYPES[0], traffic = TRAFFICS[
  * nobody has to wait for the move. `insets` is { width, height, left, bottom }.
  */
 export function showPlan({ index, rows, scene }, { manufacturers = [], others, unknown, type, traffic, scope, area }, insets) {
-  const missing = manufacturers.filter((id) => !rows.some((r) => r.id === id));
+  const missing = manufacturers.filter((id) => !rows.some((r) => r.members.some((m) => m.id === id)));
   if (missing.length) {
     throw new Error(`no manufacturer with id ${missing.join(", ")} has an active Hotspot in this build; get-hotspot-manufacturers lists the ones that do`);
   }

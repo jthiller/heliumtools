@@ -1,6 +1,6 @@
 # Hotspot Manufacturers
 
-Network-wide map of active Helium IoT (LoRaWAN) Hotspots by manufacturer at `/hotspot-manufacturers`: one dot per active Hotspot with a location, all the same size, colored by the on-chain collection the Hotspot was issued into. Frontend-only: no worker endpoint, no wallet, no `SolanaProvider`. The data is one JSON index and one binary file per build from `api-iot.heliumtools.org`, usually two builds a night for the same UTC day.
+Network-wide map of active Helium IoT (LoRaWAN) Hotspots by manufacturer at `/hotspot-manufacturers`: one dot per active Hotspot with a location, all the same size, colored by manufacturer: the on-chain collection the Hotspot was issued into, or the manufacturer that collection is counted with. Frontend-only: no worker endpoint, no wallet, no `SolanaProvider`. The data is one JSON index and one binary file per build from `api-iot.heliumtools.org`, usually two builds a night for the same UTC day.
 
 It shows ACTIVE Hotspots only. An Inactive layer is planned as a second list of files in the same index and a second scene under the first; the structure below leaves room for it.
 
@@ -8,10 +8,10 @@ A "color by manufacturer" mode on the LoRaWAN Traffic Map came first and was rev
 
 ## Language (owner's rules)
 
-- "Manufacturer" is the page's word. It means the on-chain collection, which can also be a distributor or a program, and `COPY.help` is the one sentence that says so. The API says "maker"; so do the code's ids (`makers`, `data-maker`). "Maker" never appears as a label.
-- Names are the chain's, exactly, and collections are never merged (CalChip Connect stays apart from RAKwireless, Helium Inc from Migrated Helium Hotspot). The only display names of the page's own: `DATAONLY` is "Data-only", a Hotspot with no maker is "Unknown", a collection with no name yet is "Unnamed collection".
+- "Manufacturer" is the page's word. It comes from the on-chain collection, which can also be a distributor's or a program's, and `COPY.help` is where the page says so. The API says "maker"; so do the code's ids (`makers`, `data-maker`). "Maker" never appears as a label.
+- Names are the chain's, exactly. Collections are counted together only where the owner said so ("Folded collections" below), and the row, the help and the notes all say it. The only display names of the page's own: `DATAONLY` is "Data-only", a Hotspot with no maker is "Unknown", a collection with no name yet is "Unnamed collection".
 - "Active" always carries its meaning: connected to a Helium packet router during one UTC day, which the page names. Never "online" or "live" for the map.
-- Counts, never a rating. Not used anywhere: best, top, leading, winner, popular, worst, reliable, quality, smaller, market share. The group is "N other manufacturers": the eight with a color are pinned, not ranked, and some of the others have more Hotspots than some of the eight.
+- Counts, never a rating. Not used anywhere: best, top, leading, winner, popular, worst, reliable, quality, smaller, market share. The group is "N other manufacturers": the seven with a color are pinned, not ranked, and one of the others can have more Hotspots than one of the seven.
 - No packets per manufacturer. A few Hotspots carry most of some manufacturers' packets, so such a chart would mislead.
 - No em dashes. `copy.test.js` checks the banned words and the singular forms.
 
@@ -19,10 +19,10 @@ A "color by manufacturer" mode on the LoRaWAN Traffic Map came first and was rev
 
 - `HotspotManufacturers.jsx`: the page. State, the memo chain from data to drawables, counts, URL, clicks, the agent tool's setter, the desktop layout and the phone sheet.
 - `MapCanvas.jsx`: the map (basemap, dot layers, ring, tooltip, zoom buttons, credits). It owns the camera and the hover. Its ref exposes `fitBounds`, `setCamera`, `camera`, `zoomBy`, `focus`.
-- `data.js`: the pure view model, no DOM, fetch, React or map library: rows, picks and accents, the scene and its per-dot arrays, projection and cameras, counts, hit tests, the clicked spot, `showPlan` (an agent's request), URL state, number and date formats.
+- `data.js`: the pure view model, no DOM, fetch, React or map library: rows and the collections folded into them (`FOLDS`), picks and accents, the scene and its per-dot arrays, projection and cameras, counts, hit tests, the clicked spot, `showPlan` (an agent's request), URL state, number and date formats.
 - `load.js`: `loadMakersMap()`, the index and then the dots. Shared by the page (`useMakersMap.js`) and the agent tools.
 - `useMakersMap.js`, `useMapInsets.js` (how much of the map the sidebar or sheet covers), `useSpotRows.js` (named rows for a clicked spot).
-- `theme.js`: every color and dot measure. `copy.js`: every sentence. `panels.jsx`: the components. No other file holds a hex color or UI copy.
+- `theme.js`: every color and dot measure. `copy.js`: every sentence, but for a folded collection's `about`, which is with its entry in `FOLDS`. `panels.jsx`: the components. No other file holds a hex color or UI copy.
 - `webmcpTools.js`: the agent tools.
 - `fixture.js`: the file format's encoder and a small synthetic build. Tests and scripts only; page code never imports it.
 - `../lib/iotStatusApi.js`: the client. This page's reads are `fetchMakersMapIndex`, `fetchMakersMapFile`, `decodeMakersMap`, `makersMapFileUrl` and `fetchHexGateways`, at the end of the file.
@@ -46,20 +46,38 @@ What the page relies on, and the API promises:
 
 The loader fails closed: a file whose length, magic or record count disagrees draws nothing and shows an error, never a partial map. When only the dots fail, the index's counts stay, with Try again; with a Type or Traffic filter set there are no counts (the index can't be filtered, and unfiltered ones would contradict the filter the page states).
 
+## Folded collections
+
+A row can count several on-chain collections. Two do, on the owner's instructions of December 24, 2026:
+
+| Row | Its own collection | Folded in | Why |
+|---|---|---|---|
+| RAKwireless | RAKwireless `FC2daoG1…` | CalChip Connect `8ckXtbcX…`, and any collection whose on-chain name starts with the word MNTD (none so far) | CalChip Connect was a distributor of RAKwireless Hotspots; MNTD is RAKwireless too |
+| Helium Inc | Helium Inc `DPQoDabx…` | Migrated Helium Hotspot `9MaWh59e…` | The same manufacturer |
+
+- `FOLDS` in `data.js` is the one table, by collection address, and everything follows from it. No other code names a manufacturer to treat it differently. Only this page folds: the API and `/iot-api` list every collection by itself.
+- `buildRows` sums the counts and gives the row the table's name, its first collection's color, and as `key` the id of the first collection the index lists. So the row keeps its name and color if its own collection is absent. `row.members` are the collections in it, `row.foldedIn` those besides its own.
+- `slotLookup` sends every member's id to the row's slot. The dots, counts, hits and a clicked spot follow from that alone.
+- **`dotHash` keeps the record's own maker id**, never the row's. With the row's, folding would reshuffle which color is on top in every dense city. A test compares the order with the one from before the fold.
+- `fitPicks` turns any member's id into the row's key, so old links and agents' ids keep working; the address is then written with the key.
+- The page says it wherever it counts them together: after the name in the list ("with CalChip Connect"; the note gives way to the name, so "with Migrated Helium Hotspot" is cut short, and the row's title and accessible name have it whole), in the help, in the notes with the counts, and on a clicked Hotspot of a folded-in collection ("RAKwireless (CalChip Connect collection)"). Hovering names only the row.
+
+To add one: get the owner's word that the two belong together (a similar name is not enough: Bobcat 5G stays apart from Bobcat), add the address to `FOLDS` with an `about` sentence if there is something to say, and take its color out of `COLORED_MAKERS` if it had one. `COPY.help` and the agent tools' `MANUFACTURER_NOTE` name the folded collections in prose: rewrite both by hand. `COPY.help` has two texts: the second names MNTD, and the page switches to it by itself once the index lists a collection folded by name (`byName` on the member). Don't give a freed color to someone else. When an MNTD collection appears, move it from `alsoNamed` to an address, and keep only the help that names it.
+
 ## Counts
 
 - Every count in the list is a count of dots (`located`), in both scopes and under any filter, so the list, the share bar and the map always agree. A manufacturer's `active` is never shown on the page. The gap to the whole active fleet is stated once in the header and itemized in About this data.
 - Type and Traffic hide dots and change counts. Picking a manufacturer only fades the others and never changes a count or a share.
-- Row order is fixed at load: the eight, then the rest, each by network `located`; Unknown last, and only when it has a dot.
+- Row order is fixed at load: the seven, then the rest, each by network `located`; Unknown last, and only when it has a dot.
 - **In view** counts dots whose center is in the part of the map nothing covers: not under the sidebar's whole column, nor the phone's sheet. A clicked spot's card is not subtracted, so opening it changes nothing. It recounts 150 ms after the map rests, never while it moves. The covered area is measured in whole pixels.
 - Type comes from each Hotspot's own record (the flag bit), never from the `DATAONLY` collection.
 
 ## Color
 
-- Eight fixed colors in `COLORED_MAKERS`, keyed by collection address, never by rank, name or id: a color can't move when the counts do. Values were chosen on the two real basemaps; `data.test.js` holds each to 3:1 on land and water and each pair to a minimum distance under color-vision deficiency. Changing one hex means passing those again.
-- Every other manufacturer is one gray and one group row. Picked on its own, it is lent the lowest free of four accents, keeps it until dropped, and is drawn on top. A fifth is gray, and stays gray when an accent is freed (`nextPicked`): dropping one manufacturer never recolors another. Dropped and picked again, it takes the free one. Accents are weaker than the eight and only appear while others are faded: don't promote one.
+- Seven fixed colors in `COLORED_MAKERS`, keyed by collection address, never by rank, name or id: a color can't move when the counts do. Values were chosen on the two real basemaps; `data.test.js` holds each to 3:1 on land and water and each pair to a minimum distance under color-vision deficiency. Changing one hex means passing those again.
+- Every other manufacturer is one gray and one group row. Picked on its own, it is lent the lowest free of four accents, keeps it until dropped, and is drawn on top. A fifth is gray, and stays gray when an accent is freed (`nextPicked`): dropping one manufacturer never recolors another. Dropped and picked again, it takes the free one. Accents are weaker than the seven and only appear while others are faded: don't promote one.
 - Dots are opaque. Translucent ones mix into hues no swatch has. A swatch is its dot's exact hex.
-- Draw order is Unknown, others, then the eight shuffled together by a hash of position and maker id (`dotHash`), so the color on top in a dense city is a fair sample and stays the same from one day to the next. Never order by rank or size: one color would lid the others.
+- Draw order is Unknown, others, then the seven shuffled together by a hash of position and the record's own maker id (`dotHash`), so the color on top in a dense city is a fair sample and stays the same from one day to the next. Never order by rank or size: one color would lid the others.
 
 ## Map
 
@@ -92,7 +110,7 @@ The file is a daily snapshot and the rows are live, so they can differ. When eve
 
 ## URL state
 
-`?makers=2,17,other&type=full&traffic=delivered&scope=view&at=51.5074,-0.1278,9.5`, all optional. `makers` takes ids, `other` (the group) and `unknown`. Read once on load, written back with `replace` 300 ms after a change, never adding history. `at` (lat, lng, zoom) is written only once someone placed the camera. The parser takes any place on Earth and leaves the limits to `fitCamera`, so whatever the page writes it can read back. A link with manufacturers and no `at` opens on their dots; a row clicked while the dots load moves nothing. Lent accents are handed out in list order on load, so after picking in another order a reload can swap two of them.
+`?makers=2,17,other&type=full&traffic=delivered&scope=view&at=51.5074,-0.1278,9.5`, all optional. `makers` takes ids (any collection's; the page writes the row's), `other` (the group) and `unknown`. Read once on load, written back with `replace` 300 ms after a change, never adding history. `at` (lat, lng, zoom) is written only once someone placed the camera. The parser takes any place on Earth and leaves the limits to `fitCamera`, so whatever the page writes it can read back. A link with manufacturers and no `at` opens on their dots; a row clicked while the dots load moves nothing. Lent accents are handed out in list order on load, so after picking in another order a reload can swap two of them.
 
 ## Layout
 
@@ -117,17 +135,17 @@ It finds the page by `data-map-status` on the root (`index`, `file`, `ready`, `e
 
 Three tools from `webmcpTools.js` (`makeManufacturerTools({ showManufacturers })`), listed in `webmcp/catalog.js`:
 
-- `get-hotspot-manufacturers` (read-only): the index as data: totals, every manufacturer's `active`, `located`, `dataOnly`, `withTraffic`, most active first, and `unresolved`. Reads the index only.
-- `show-hotspot-manufacturers`: sets the page's manufacturers, group, Unknown, type, traffic, scope and area in one call; an omitted field goes back to its default. It goes through the page's `showManufacturers`, which waits for the dots (`abortableDelay` polling, so cancelling ends only the wait), applies `showPlan` through the page's setters and returns the plan. The counts and the link are computed from the camera the map is moving to, not read back after the move. An unknown id, or a traffic filter when `traffic` is null, is an error.
+- `get-hotspot-manufacturers` (read-only): the index as data: totals, every manufacturer's `active`, `located`, `dataOnly`, `withTraffic`, most active first, and `unresolved`. One with folded-in collections has `collections` too: each one's id, name on chain, address, `active` and `located`. Reads the index only.
+- `show-hotspot-manufacturers`: sets the page's manufacturers, group, Unknown, type, traffic, scope and area in one call; an omitted field goes back to its default. It goes through the page's `showManufacturers`, which waits for the dots (`abortableDelay` polling, so cancelling ends only the wait), applies `showPlan` through the page's setters and returns the plan. The counts and the link are computed from the camera the map is moving to, not read back after the move. Any collection's id shows the manufacturer it is counted with. An unknown id, or a traffic filter when `traffic` is null, is an error.
 - `count-manufacturers-in-area` (read-only): the dots inside an exact box, per manufacturer with their share. Reads the index and the dots through the page's caches and moves nothing.
 
 Lists are capped at 100. Unknown has `id: null`. The tools name no Hotspots: `find-active-hotspots-in-area` on `/iot-api` does. Hover, the clicked spot, the search and the opened group are UI-only. Framework: `pages/public/src/webmcp/CLAUDE.md`.
 
 ## Landing preview
 
-The `/` card (`pages/public/src/pages/landing/previews/hotspot-manufacturers.js`, the last card of Hotspot Operators, green step 2, `TONES.hotspot[7]`) is two prints from this page: the anchor is Europe's dots over the labelled basemap with the sidebar cropped out (`map-europe.png`); laid over its top is a dpr-3 macro of the first three manufacturer rows (swatch, name, Hotspots, share, share bar; `makers.png`), whose swatches are the map's legend. `scripts/tool-previews/capture/hotspot-manufacturers.mjs` loads the page with no wallet and no filters, waits for `data-map-status="ready"`, sets the camera through deck's own `onViewStateChange`, and clicks and hovers nothing, so no Hotspot is named. Figures are live and change daily. `FIXTURE` runs the script against a synthetic build to try it; never bake prints from that.
+The `/` card (`pages/public/src/pages/landing/previews/hotspot-manufacturers.js`, the last card of Hotspot Operators, green step 2, `TONES.hotspot[7]`) is two prints from this page: the anchor is Europe's dots over the labelled basemap with the sidebar cropped out (`map-europe.png`); laid over its top is a dpr-3 macro of the first three manufacturer rows (swatch, name, Hotspots, share, share bar; `makers.png`), whose swatches are the map's legend. Those rows are Bobcat, SenseCAP and RAKwireless, which says "with CalChip Connect" after its name. `scripts/tool-previews/capture/hotspot-manufacturers.mjs` loads the page with no wallet and no filters, waits for `data-map-status="ready"`, sets the camera through deck's own `onViewStateChange`, and clicks and hovers nothing, so no Hotspot is named. Figures are live and change daily. `FIXTURE` runs the script against a synthetic build to try it; never bake prints from that.
 
-Re-capture and re-bake when a change touches the dots' look (`theme.js`: any color, radius, outline), the draw order, the basemap style, the manufacturer row (`Row` in `panels.jsx`), or anything the script finds: `data-map-status`, `data-maker`, the `h1` and its `.rounded-xl` card, the list's `.overflow-y-auto` scroller, the `deckgl-overlay` canvas. See `pages/public/src/pages/landing/CLAUDE.md`.
+Re-capture and re-bake when a change touches the dots' look (`theme.js`: any color, radius, outline), the draw order, `FOLDS` in `data.js`, the basemap style, the manufacturer row (`Row` in `panels.jsx`), or anything the script finds: `data-map-status`, `data-maker`, the `h1` and its `.rounded-xl` card, the list's `.overflow-y-auto` scroller, the `deckgl-overlay` canvas. See `pages/public/src/pages/landing/CLAUDE.md`.
 
 ## Gotchas
 
