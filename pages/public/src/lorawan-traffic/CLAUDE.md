@@ -67,7 +67,7 @@ Semantics, which the notes and tool descriptions must keep saying:
 - A click is one level about the map's center over 200 ms, or at once under reduced motion. The camera comes from the shared `lib/useMapCamera.js`, which remembers where the buttons are taking the map, so quick clicks add up instead of each starting from a half-finished frame. Any other move (a drag, the wheel, a pinch, a key, "Fit map") forgets it, so the next click starts from where the map is.
 - `zoomCamera` in `lib/mapZoom.js` stops at the ends deck.gl's controller gives every gesture (zoom 20; the world filling the map's height), and moves the center off a pole when zooming out. A camera past those edges would part the dots from the basemap.
 - A click counts as the user's own move (`handleZoom` in `MapCanvas.jsx` calls `onUserMove`), so the framing on load doesn't override it.
-- `/hotspot-manufacturers` uses the same buttons with a camera of its own, because every camera there goes through its `fitCamera`.
+- `/hotspot-manufacturers` uses the same buttons with a camera of its own, because every camera there goes through its `fitCamera`. Hotspot Map, the Wallet Dashboard's fleet map and Multi-Gateway's map window use both shared pieces, as this page does (`scripts/tool-previews/check-map-zoom.mjs` checks those three).
 
 ### Rendering cost
 

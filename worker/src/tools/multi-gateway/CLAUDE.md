@@ -251,6 +251,15 @@ upstream/fork footer links.
   "Gateways" section label over the gateway list. The figures size in `cqi` of
   the `<dl>` (capped at 40px), so an eight-digit uplink count never crosses a
   hairline at any width.
+- **Map window** (`GatewayMapModal`): every located gateway on a deck.gl map, with
+  the list beside it (under it below 768px). The M key opens and closes it, and it
+  has no button on the page; Escape, the X and a click on the backdrop close it
+  too. A row's click jumps the map to that gateway. The camera is the shared
+  `lib/useMapCamera.js` and the zoom buttons `components/MapZoomControl.jsx`, at the
+  map's top right, with "Reset north" while the map is turned or tilted: deck.gl
+  owns the camera, so MapLibre's own control does nothing here. Checked headlessly
+  by `scripts/tool-previews/check-map-zoom.mjs`. The location picker in the
+  onboarding wizard is a MapLibre-only map.
 - **Inspector header**: gateway name, its region pill (the same `RegionBadge` as
   its row in the list, which ties the two together), MAC, device count and span.
 - **Packet table** (`GatewayDetail`, the `memo`'d component — it skips

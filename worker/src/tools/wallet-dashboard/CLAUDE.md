@@ -146,7 +146,15 @@ re-implementing on-chain logic.
   changes arrive via `storage` events. Separate from the Mobile paint cache's own
   recent list, which only bounds that cache.
 - `pages/public/src/wallet-dashboard/FleetMap.jsx` — deck.gl + MapLibre map
-  (adapted from the Hotspot Map tool).
+  (adapted from the Hotspot Map tool). Its camera is the shared
+  `lib/useMapCamera.js` and its zoom buttons `components/MapZoomControl.jsx` (top
+  right, no compass, 44 px each on phones), because deck.gl owns the camera and
+  MapLibre's own control does nothing here. Set every camera through the hook's
+  `setViewState`. A click on a button is the user's zoom, so like a drag or the
+  wheel it uses up the selection's one positions ease (`zoomByButton`). On phones
+  the selected Hotspot's panel is as wide as the map, so its height is capped to
+  stay below the buttons. Checked headlessly by
+  `scripts/tool-previews/check-map-zoom.mjs`.
 - `pages/public/src/wallet-dashboard/cards/*.jsx` — one component per bento tile.
 - `pages/public/src/wallet-dashboard/useFleetIotStatus.js` — progressive
   per-IoT-Hotspot fan-out to api-iot via `scanGatewayStatuses` (lib; concurrency 8 —
@@ -629,4 +637,4 @@ never reused. UI hooks retain their existing optional
 
 ## Landing preview
 
-The `/` card (`pages/public/src/pages/landing/previews/wallet-dashboard.js`) lays the portfolio ticket (address row, Explorer link and the Portfolio value figure from `cards/HeroCard.jsx`, the anchor) in front of the lower-left corner of the Mobile activity sheet (the top of `cards/MobileActivityCard.jsx`: the latest-day data-transfer HNT headline over its 7-day bars). The card is featured (two columns wide on desktop): its wide stage adds the fleet map (`FleetMap.jsx`, clusters from Milwaukee to Washington) on the left, with the ticket across it and the activity sheet on the right. `scripts/tool-previews/capture/wallet-dashboard.mjs` opens `/wallet-dashboard/<wallet>` by URL, with no wallet connect and no mocks: the `nyc` wallet's bento at a 1040 px layout gives `hero.png`, and the `large` wallet, its map panned to the Great Lakes–East Coast band, gives `mobile-activity.png` and `fleet-map.png` (the featured stage's map); `BASE` must serve the Mobile engine's deps (script header): to capture a change that isn't deployed, run `npm install` in `pages/public` and use the local dev server, since `BASE=https://heliumtools.org` shows production. Re-capture and re-bake when the hero's address row or portfolio value, the Mobile activity headline or bar chart, the fleet map's markers, basemap or legend, or the `.wd-grid` layout and `h2` card titles the script finds cards by change (`pages/public/src/pages/landing/CLAUDE.md`).
+The `/` card (`pages/public/src/pages/landing/previews/wallet-dashboard.js`) lays the portfolio ticket (address row, Explorer link and the Portfolio value figure from `cards/HeroCard.jsx`, the anchor) in front of the lower-left corner of the Mobile activity sheet (the top of `cards/MobileActivityCard.jsx`: the latest-day data-transfer HNT headline over its 7-day bars). The card is featured (two columns wide on desktop): its wide stage adds the fleet map (`FleetMap.jsx`, clusters from Milwaukee to Washington) on the left, with the ticket across it and the activity sheet on the right. `scripts/tool-previews/capture/wallet-dashboard.mjs` opens `/wallet-dashboard/<wallet>` by URL, with no wallet connect and no mocks: the `nyc` wallet's bento at a 1040 px layout gives `hero.png`, and the `large` wallet, its map panned to the Great Lakes–East Coast band, gives `mobile-activity.png` and `fleet-map.png` (the featured stage's map); `BASE` must serve the Mobile engine's deps (script header): to capture a change that isn't deployed, run `npm install` in `pages/public` and use the local dev server, since `BASE=https://heliumtools.org` shows production. Re-capture and re-bake when the hero's address row or portfolio value, the Mobile activity headline or bar chart, the fleet map's markers, basemap or legend (its zoom buttons are outside the print, 8.7 px past its right edge), or the `.wd-grid` layout and `h2` card titles the script finds cards by change (`pages/public/src/pages/landing/CLAUDE.md`).

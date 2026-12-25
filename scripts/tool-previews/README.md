@@ -22,6 +22,7 @@ Each card on `/` shows a small tabletop of framed snapshots of the real tool. Th
 | `scripts/tool-previews/fixtures/` | `makers-map.mjs` builds a synthetic day of data for `/hotspot-manufacturers` from public reads; `route.mjs` serves it to a Playwright page by answering its requests. |
 | `scripts/tool-previews/check-hotspot-manufacturers.mjs` | Headless checks of `/hotspot-manufacturers` against such a fixture, with a recount of the file to compare. Exits 1 on a failure. Not part of a capture or bake. |
 | `scripts/tool-previews/check-lorawan-traffic.mjs` | Headless check of `/lorawan-traffic`'s zoom buttons on a build (`DIST`), with the live data. Exits 1 on a failure. Not part of a capture or bake. |
+| `scripts/tool-previews/check-map-zoom.mjs` | Headless check of the zoom buttons on Hotspot Map, the Wallet Dashboard's fleet map and Multi-Gateway's map window, desktop and phone, on a build (`DIST`) or the deployed site, with live data. Name one or more of `hotspot-map`, `fleet-map`, `multi-gateway` to run only those. Exits 1 on a failure. Not part of a capture or bake. |
 | `scripts/tool-previews/out/` | Screenshots from `shoot.mjs` and the check script, and fixtures. Git-ignored. |
 
 ## Prerequisites
