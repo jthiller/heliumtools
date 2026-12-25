@@ -581,7 +581,7 @@ export function ZoomControl({ onZoomIn, onZoomOut, isMobile }) {
   return (
     <div
       className={`absolute z-10 flex overflow-hidden rounded-lg bg-surface-raised shadow-soft ${
-        isMobile ? "left-2.5 top-2.5 flex-col divide-y divide-border" : "bottom-9 right-4 divide-x divide-border"
+        isMobile ? "left-2.5 top-2.5 flex-col divide-y divide-border" : "bottom-9 right-4 flex-row-reverse divide-x divide-x-reverse divide-border"
       }`}
     >
       <button type="button" onClick={onZoomIn} aria-label="Zoom in" className={button}>
