@@ -1,14 +1,15 @@
-// The map itself: the basemap, the dots and the hover tooltip. It owns the
-// camera and the hover, so a pan, a zoom or a pointer move re-renders this
-// component (or only its tooltip) and never the page around it. Docs: ./CLAUDE.md.
+// The map itself: the basemap, the dots, the hover tooltip and the zoom buttons.
+// It owns the camera and the hover, so a pan, a zoom or a pointer move re-renders
+// this component (or only its tooltip) and never the page around it. Docs: ./CLAUDE.md.
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
-import MapGL, { NavigationControl } from "react-map-gl/maplibre";
+import MapGL from "react-map-gl/maplibre";
 import { DeckGL } from "@deck.gl/react";
 import { WebMercatorViewport } from "@deck.gl/core";
 import { ScatterplotLayer } from "@deck.gl/layers";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { PROP, topDotAt } from "./data.js";
-import { MapTooltip } from "./panels.jsx";
+import { prefersReducedMotion } from "../lib/useReducedMotion.js";
+import { PROP, topDotAt, zoomCamera } from "./data.js";
+import { MapTooltip, ZoomControl } from "./panels.jsx";
 
 const BASEMAP_LIGHT = "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json";
 const BASEMAP_DARK = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json";
@@ -53,7 +54,7 @@ const HoverTip = forwardRef(function HoverTip({ win }, ref) {
  * Props: `scene` and `sizes` (data.js buildScene / sceneSizes), `ring` ({ lng,
  * lat } of a clicked spot, or null), `win`, `isDark`, `isMobile`, `boxRef`
  * (the element the map fills), `onPick({ x, y, viewport })` for a click on the
- * map and `onUserMove()` when the user drags or zooms. The ref exposes
+ * map and `onUserMove()` when the user drags or zooms, by gesture or by button. The ref exposes
  * `fitBounds([west, south, east, north])`.
  */
 const MapCanvas = forwardRef(function MapCanvas({ scene, sizes, ring, win, isDark, isMobile, boxRef, onPick, onUserMove }, ref) {
@@ -66,9 +67,13 @@ const MapCanvas = forwardRef(function MapCanvas({ scene, sizes, ring, win, isDar
   live.current = { scene, sizes, viewState, isMobile };
 
   // ---- camera ----
+  const zoomGoal = useRef(null); // the camera the zoom buttons are taking the map to, until something else moves it
   const handleViewStateChange = useCallback(
     ({ viewState: next, interactionState }) => {
-      if (interactionState?.isDragging || interactionState?.isZooming || interactionState?.isPanning) onUserMove();
+      const byUser = interactionState?.isDragging || interactionState?.isZooming || interactionState?.isPanning;
+      if (byUser) onUserMove();
+      // Only the frames of a transition on its way to the goal leave it standing.
+      if (byUser || !interactionState?.inTransition) zoomGoal.current = null;
       setViewState(next);
     },
     [onUserMove],
@@ -92,6 +97,7 @@ const MapCanvas = forwardRef(function MapCanvas({ scene, sizes, ring, win, isDar
           // A box smaller than the padding: centre without it.
           target = { longitude: (w + e) / 2, latitude: (s + n) / 2, zoom: 2 };
         }
+        zoomGoal.current = null;
         setViewState((prev) => ({
           ...prev,
           longitude: target.longitude,
@@ -102,6 +108,19 @@ const MapCanvas = forwardRef(function MapCanvas({ scene, sizes, ring, win, isDar
       },
     }),
     [boxRef],
+  );
+
+  // Quick clicks add up: each counts from where the last one is taking the map,
+  // not from the frame its transition happens to be on.
+  const zoomBy = useCallback(
+    (delta) => {
+      const { longitude, latitude, zoom, pitch, bearing } = live.current.viewState;
+      const goal = zoomCamera(zoomGoal.current ?? { longitude, latitude, zoom }, delta, boxRef.current?.clientHeight || 1);
+      zoomGoal.current = goal;
+      onUserMove();
+      setViewState({ ...goal, pitch, bearing, transitionDuration: prefersReducedMotion() ? 0 : 200 });
+    },
+    [boxRef, onUserMove],
   );
 
   // ---- hover ----
@@ -214,11 +233,10 @@ const MapCanvas = forwardRef(function MapCanvas({ scene, sizes, ring, win, isDar
         deviceProps={DEVICE_PROPS}
         getCursor={getCursor}
       >
-        <MapGL mapStyle={isDark ? BASEMAP_DARK : BASEMAP_LIGHT}>
-          <NavigationControl position={isMobile ? "top-left" : "bottom-right"} showCompass={false} />
-        </MapGL>
+        <MapGL mapStyle={isDark ? BASEMAP_DARK : BASEMAP_LIGHT} />
       </DeckGL>
       {!isMobile && <HoverTip ref={tip} win={win} />}
+      <ZoomControl onZoomIn={() => zoomBy(1)} onZoomOut={() => zoomBy(-1)} isMobile={isMobile} />
     </>
   );
 });

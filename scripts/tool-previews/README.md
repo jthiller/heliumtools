@@ -21,6 +21,7 @@ Each card on `/` shows a small tabletop of framed snapshots of the real tool. Th
 | `scripts/tool-previews/capture/<slug>.mjs` | One capture script per tool. It re-shoots that tool's source captures and writes its `manifest.json`. See [Capture](#capture). |
 | `scripts/tool-previews/fixtures/` | `makers-map.mjs` builds a synthetic day of data for `/hotspot-manufacturers` from public reads; `route.mjs` serves it to a Playwright page by answering its requests. |
 | `scripts/tool-previews/check-hotspot-manufacturers.mjs` | Headless checks of `/hotspot-manufacturers` against such a fixture, with a recount of the file to compare. Exits 1 on a failure. Not part of a capture or bake. |
+| `scripts/tool-previews/check-lorawan-traffic.mjs` | Headless check of `/lorawan-traffic`'s zoom buttons on a build (`DIST`), with the live data. Exits 1 on a failure. Not part of a capture or bake. |
 | `scripts/tool-previews/out/` | Screenshots from `shoot.mjs` and the check script, and fixtures. Git-ignored. |
 
 ## Prerequisites
@@ -39,7 +40,7 @@ npm --prefix pages/public run dev:remote -- --port 5174 --strictPort   # proxied
 
 Every command below runs from `scripts/tool-previews/`. `shoot.mjs` and the capture scripts drive the Chrome installed on your machine (`channel: "chrome"`). Set `BASE` to point them at another server (Vite's default port is 5173, so without `--port` set `BASE=http://localhost:5173`).
 
-`DIST=<directory>` replaces the running server for `shoot.mjs`, the check script and any capture whose page needs no `/api` call: the browser's requests to `BASE` are answered from that `vite build` output. For example, from `pages/public`: `npx vite build --outDir /tmp/dist`, then `DIST=/tmp/dist node shoot.mjs page`.
+`DIST=<directory>` replaces the running server for `shoot.mjs`, the check scripts and any capture whose page needs no `/api` call: the browser's requests to `BASE` are answered from that `vite build` output. For example, from `pages/public`: `npx vite build --outDir /tmp/dist`, then `DIST=/tmp/dist node shoot.mjs page`.
 
 **Re-baking needs the source captures.** `captures/` is git-ignored, so a fresh clone has none. The committed prints in `src/assets/previews/` keep working; to change a crop you first regenerate that tool's captures with its script (below). The bake never deletes a committed print whose capture is missing; it reports it and exits 1.
 
