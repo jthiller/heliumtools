@@ -360,10 +360,10 @@ await run(
         await page.getByRole('button', { name: COPY.zoomIn }).click();
         await sleep(600);
         const zoomedIn = (await camera(page)).zoom;
-        await page.getByRole('button', { name: COPY.zoomOut }).click();
+        await page.getByRole('button', { name: 'Zoom out' }).click();
         await page.waitForTimeout(600);
         same(T('the zoom buttons zoom'), [zoomedIn, (await camera(page)).zoom].map((z) => Math.round(z * 100) / 100), [5, 4]);
-        for (const [name, gap, want] of [[COPY.zoomIn, 60, 8], [COPY.zoomOut, 110, 4]]) {
+        for (const [name, gap, want] of [[COPY.zoomIn, 60, 8], ['Zoom out', 110, 4]]) {
           const b = await page.getByRole('button', { name }).boundingBox();
           for (let i = 0; i < 4; i++) {
             await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);

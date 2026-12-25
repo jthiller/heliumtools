@@ -9,9 +9,10 @@ import { MapView } from "@deck.gl/core";
 import { ScatterplotLayer } from "@deck.gl/layers";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { prefersReducedMotion } from "../lib/useReducedMotion.js";
+import MapZoomControl from "../components/MapZoomControl.jsx";
 import { COPY } from "./copy.js";
 import { MAX_ZOOM, cameraForBounds, fitCamera, hexToRgb, minZoomFor, topHit } from "./data.js";
-import { MapCredits, MapTooltip, ZoomControl } from "./panels.jsx";
+import { MapCredits, MapTooltip } from "./panels.jsx";
 import { FADED, FADED_SCALE, RING_RGBA, STROKE_RGBA, dotRadius, dotStroke, ringRadius } from "./theme.js";
 
 const BASEMAP_LIGHT = "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json";
@@ -287,7 +288,14 @@ const MapCanvas = forwardRef(function MapCanvas(
         <MapGL mapStyle={isDark ? BASEMAP_DARK : BASEMAP_LIGHT} interactive={false} attributionControl={false} />
       </DeckGL>
       {!isMobile && <HoverTip ref={tip} boxRef={boxRef} />}
-      <ZoomControl onZoomIn={() => zoomBy(1)} onZoomOut={() => zoomBy(-1)} isMobile={isMobile} />
+      {/* Clear of a clicked spot's card at the right, and of a phone's sheet. */}
+      <MapZoomControl
+        onZoomIn={() => zoomBy(1)}
+        onZoomOut={() => zoomBy(-1)}
+        layout={isMobile ? "column" : "row"}
+        touch={isMobile}
+        className={isMobile ? "left-3 top-3" : "bottom-9 right-4"}
+      />
       <MapCredits isMobile={isMobile} />
     </>
   );

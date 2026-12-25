@@ -1,10 +1,10 @@
 // The manufacturer map's panels: the intro, the filters, the manufacturer list,
-// the notes, a clicked spot, the tooltip and the zoom buttons. Presentational:
+// the notes, a clicked spot, the tooltip and the credits. Presentational:
 // state lives in HotspotManufacturers.jsx (search and the opened group aside),
 // sentences in copy.js, colors in theme.js.
 import { useEffect, useId, useRef, useState } from "react";
 import animalHash from "angry-purple-tiger";
-import { ArrowTopRightOnSquareIcon, CheckIcon, ChevronUpIcon, MagnifyingGlassIcon, MinusIcon, PlusIcon, XMarkIcon } from "@heroicons/react/24/outline";
+import { ArrowTopRightOnSquareIcon, CheckIcon, ChevronUpIcon, MagnifyingGlassIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import Tooltip from "../components/Tooltip.jsx";
 import { COPY } from "./copy.js";
 import {
@@ -712,27 +712,6 @@ export function MapTooltip({ row, color, tooltipRef, initialPos }) {
     >
       <Swatch color={color} className="h-2.5 w-2.5" />
       {row.name}
-    </div>
-  );
-}
-
-/** The map's zoom: side by side at the bottom right, clear of a clicked spot's card, or stacked at a phone's top left. */
-export function ZoomControl({ onZoomIn, onZoomOut, isMobile }) {
-  const button = `flex items-center justify-center text-content transition hover:bg-surface-inset focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40 ${
-    isMobile ? "h-11 w-11" : "h-7 w-8"
-  }`;
-  return (
-    <div
-      className={`absolute z-10 flex overflow-hidden rounded-lg bg-surface-raised shadow-soft ${
-        isMobile ? "left-3 top-3 flex-col divide-y divide-border" : "bottom-9 right-4 flex-row-reverse divide-x divide-x-reverse divide-border"
-      }`}
-    >
-      <button type="button" onClick={onZoomIn} aria-label={COPY.zoomIn} className={button}>
-        <PlusIcon className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
-      </button>
-      <button type="button" onClick={onZoomOut} aria-label={COPY.zoomOut} className={button}>
-        <MinusIcon className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
-      </button>
     </div>
   );
 }
