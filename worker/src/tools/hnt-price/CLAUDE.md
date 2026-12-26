@@ -295,7 +295,12 @@ instance and the same poll: WebSocket (`/ws`) and SSE (`/sse`).
   2026-12-26, four runs each: without the flag a client that left was released
   on the fourth tick, 50 to 58 s later; with it on the second tick, 20 to 28 s
   later. Either way `countSubscribers()` gets back to zero and the teardown alarm
-  follows. Not measured on Cloudflare itself.
+  follows. Production, still without the flag, was already as quick
+  (2026-12-26): the hub's last alarm came 27 s after a test client was killed,
+  and 5 to 30 s after 22 earlier streams ended. So the flag is not what lets the
+  hub sleep. When it is awake all day, a client is really connected: in the week
+  to 2026-12-26 that was one browser tab on docs.helium.com, which held 88% of
+  the `/sse` connection time.
 - **Subscriber accounting** is `state.getWebSockets().length + sseWriters.size` —
   nothing persisted, and `countSubscribers()` is where that rationale is written
   down. The combined figure is what every call site wants: the shared connect

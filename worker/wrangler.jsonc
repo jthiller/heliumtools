@@ -6,7 +6,8 @@
     // enable_request_signal: without it `request.signal` never fires when a
     // client goes away, and HntPriceHub only drops a departed /sse client once
     // a write to its stream fails, a few alarm ticks later (about 55 s against
-    // 25 s in local workerd; see worker/src/tools/hnt-price/CLAUDE.md).
+    // 25 s in local workerd; production took under 30 s without the flag. See
+    // worker/src/tools/hnt-price/CLAUDE.md).
     // Default only from compatibility date 2026-11-17. env.production inherits it.
     "compatibility_flags": [
         "nodejs_compat",
