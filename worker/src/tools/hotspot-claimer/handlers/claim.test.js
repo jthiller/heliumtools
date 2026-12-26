@@ -70,6 +70,47 @@ test("the cooldown and daily count are recorded once the first token is broadcas
   assert.equal(env.KV.store.get(`claims:daily:${today}`), "1");
 });
 
+test("a later token refused at once still answers with the sent claim", async () => {
+  // Workers KV refuses a second write to one key within a second.
+  const lastWrite = new Map();
+  const put = env.KV.put;
+  env.KV.put = async (key, value) => {
+    const now = Date.now();
+    if (now - (lastWrite.get(key) ?? -Infinity) < 1000) throw new Error("KV PUT failed: 429 Too Many Requests");
+    lastWrite.set(key, now);
+    return put(key, value);
+  };
+  // HNT needs its recipient set up, and today's setup budget is spent.
+  pendingRewards = { iot: reward("IOT"), hnt: { ...reward("HNT"), recipientExists: false } };
+  env.KV.store.set(`claims:inits:${today}`, "1");
+  const response = await handleClaim(claimRequest(), env, ctx);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.success, true);
+  assert.equal(body.claims[0].txSignature, "sig-iot");
+  assert.match(body.claims[1].error, /initialization limit/);
+  const stored = JSON.parse(env.KV.store.get(`claim:hotspot:${ENTITY_KEY}`));
+  assert.equal(stored.claims.length, 2);
+});
+
+test("a failed results refresh doesn't turn a sent claim into an error", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const put = env.KV.put;
+  let cooldownWrites = 0;
+  env.KV.put = async (key, value) => {
+    if (key === `claim:hotspot:${ENTITY_KEY}` && ++cooldownWrites > 1) throw new Error("KV PUT failed: 429 Too Many Requests");
+    return put(key, value);
+  };
+  const response = await handleClaim(claimRequest(), env, ctx);
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.deepEqual(body.claims.map((c) => c.txSignature), ["sig-hnt", "sig-iot"]);
+  // The cooldown from the first broadcast stands, with the results it had.
+  const stored = JSON.parse(env.KV.store.get(`claim:hotspot:${ENTITY_KEY}`));
+  assert.deepEqual(stored.claims.map((c) => c.txSignature), ["sig-hnt"]);
+  assert.equal(env.KV.store.get(`claims:daily:${today}`), "1");
+});
+
 test("a claim where every token fails records nothing", async (t) => {
   t.mock.method(console, "error", () => {});
   claimToken = async () => { throw new Error("oracle unavailable"); };

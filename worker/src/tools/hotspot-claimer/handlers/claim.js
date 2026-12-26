@@ -76,6 +76,27 @@ function storeClaimResults(env, entityKey, claimedAt, claims) {
   );
 }
 
+// Workers KV refuses a second write to one key within a second ("KV PUT
+// failed: 429 Too Many Requests").
+const KV_SAME_KEY_WRITE_GAP_MS = 1000;
+
+/**
+ * Replace the results recorded with the first broadcast by the full list,
+ * once later tokens added to it. Best effort: the cooldown and the daily
+ * count are already in place, so a failure here is logged and never turns a
+ * sent claim into an error response. `recordedAt` is when recordClaim
+ * returned; the write waits out the rest of KV's same-key gap from there.
+ */
+async function refreshClaimResults(env, entityKey, claimedAt, claims, recordedAt) {
+  try {
+    const wait = recordedAt + KV_SAME_KEY_WRITE_GAP_MS - Date.now();
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    await storeClaimResults(env, entityKey, claimedAt, claims);
+  } catch (err) {
+    console.error("Claim results refresh failed:", err.message);
+  }
+}
+
 /**
  * POST /claim
  * Body: { entityKey: "<base58>" }
@@ -170,6 +191,7 @@ async function claimHotspot(env, entityKey) {
     // still leaves the cooldown and the daily count.
     const claims = [];
     let claimedAt = null;
+    let recordedAt = 0;
     let recordedCount = 0;
     for (const [tokenKey, rewardData] of claimableTokens) {
       try {
@@ -222,6 +244,7 @@ async function claimHotspot(env, entityKey) {
       // Record the claim for rate limiting (even partial success)
       if (!claimedAt && claims[claims.length - 1].txSignature) {
         claimedAt = await recordClaim(env, entityKey, claims);
+        recordedAt = Date.now();
         recordedCount = claims.length;
       }
     }
@@ -229,7 +252,7 @@ async function claimHotspot(env, entityKey) {
     // Store the full results once later tokens added to what was recorded.
     const anySuccess = claimedAt !== null;
     if (anySuccess && claims.length > recordedCount) {
-      await storeClaimResults(env, entityKey, claimedAt, claims);
+      await refreshClaimResults(env, entityKey, claimedAt, claims, recordedAt);
     }
 
     console.log(JSON.stringify({
