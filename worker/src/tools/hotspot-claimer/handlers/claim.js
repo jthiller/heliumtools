@@ -49,18 +49,30 @@ async function checkRateLimits(env, entityKey) {
 
 /**
  * Record a successful claim in rate-limit KV: start the per-Hotspot cooldown
- * and count it toward the global daily limit. Returns when it was recorded.
+ * and count it toward the global daily limit. Returns when it was recorded,
+ * or null when the cooldown couldn't be written. Never throws: by now a
+ * transaction is on chain, and a KV failure must neither stop the remaining
+ * tokens nor turn the claim into an error response.
  */
 async function recordClaim(env, entityKey, claims) {
   const claimedAt = new Date().toISOString();
-  await storeClaimResults(env, entityKey, claimedAt, claims);
+  try {
+    await storeClaimResults(env, entityKey, claimedAt, claims);
+  } catch (err) {
+    console.error("Claim cooldown write failed:", err.message);
+    return null;
+  }
 
   // Global daily: increment counter, expires at end of day
-  const dailyKey = `claims:daily:${todayUTC()}`;
-  const currentCount = parseInt((await env.KV.get(dailyKey)) || "0", 10);
-  await env.KV.put(dailyKey, String(currentCount + 1), {
-    expirationTtl: 86400,
-  });
+  try {
+    const dailyKey = `claims:daily:${todayUTC()}`;
+    const currentCount = parseInt((await env.KV.get(dailyKey)) || "0", 10);
+    await env.KV.put(dailyKey, String(currentCount + 1), {
+      expirationTtl: 86400,
+    });
+  } catch (err) {
+    console.error("Daily claim count write failed:", err.message);
+  }
   return claimedAt;
 }
 
@@ -188,7 +200,8 @@ async function claimHotspot(env, entityKey) {
 
     // Claim each token. The claim is recorded as soon as the first token is
     // broadcast, not after the loop, so a request cut off between tokens
-    // still leaves the cooldown and the daily count.
+    // still leaves the cooldown and the daily count. If that write fails, the
+    // next broadcast (or the end of the loop) tries again.
     const claims = [];
     let claimedAt = null;
     let recordedAt = 0;
@@ -250,8 +263,10 @@ async function claimHotspot(env, entityKey) {
     }
 
     // Store the full results once later tokens added to what was recorded.
-    const anySuccess = claimedAt !== null;
-    if (anySuccess && claims.length > recordedCount) {
+    const anySuccess = claims.some((c) => c.txSignature);
+    if (anySuccess && !claimedAt) {
+      await recordClaim(env, entityKey, claims);
+    } else if (anySuccess && claims.length > recordedCount) {
       await refreshClaimResults(env, entityKey, claimedAt, claims, recordedAt);
     }
 

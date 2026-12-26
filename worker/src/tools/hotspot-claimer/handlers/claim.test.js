@@ -111,6 +111,35 @@ test("a failed results refresh doesn't turn a sent claim into an error", async (
   assert.equal(env.KV.store.get(`claims:daily:${today}`), "1");
 });
 
+test("a cooldown write that fails is retried with the next token, and stops nothing", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const put = env.KV.put;
+  let cooldownWrites = 0;
+  env.KV.put = async (key, value) => {
+    if (key === `claim:hotspot:${ENTITY_KEY}` && ++cooldownWrites === 1) throw new Error("KV PUT failed: 500");
+    return put(key, value);
+  };
+  const response = await handleClaim(claimRequest(), env, ctx);
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).claims.map((c) => c.txSignature), ["sig-hnt", "sig-iot"]);
+  const stored = JSON.parse(env.KV.store.get(`claim:hotspot:${ENTITY_KEY}`));
+  assert.deepEqual(stored.claims.map((c) => c.txSignature), ["sig-hnt", "sig-iot"]);
+  assert.equal(env.KV.store.get(`claims:daily:${today}`), "1");
+});
+
+test("a daily count that can't be written keeps the cooldown and the response", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const put = env.KV.put;
+  env.KV.put = async (key, value) => {
+    if (key === `claims:daily:${today}`) throw new Error("KV PUT failed: 429 Too Many Requests");
+    return put(key, value);
+  };
+  const response = await handleClaim(claimRequest(), env, ctx);
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).claims.map((c) => c.txSignature), ["sig-hnt", "sig-iot"]);
+  assert.equal(env.KV.store.has(`claim:hotspot:${ENTITY_KEY}`), true);
+});
+
 test("a claim where every token fails records nothing", async (t) => {
   t.mock.method(console, "error", () => {});
   claimToken = async () => { throw new Error("oracle unavailable"); };
