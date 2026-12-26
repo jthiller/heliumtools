@@ -89,6 +89,21 @@ function storeClaimResults(env, entityKey, claimedAt, claims) {
   );
 }
 
+/**
+ * Write today's count of recipient setups, the budget MAX_RECIPIENT_INITS_PER_DAY
+ * caps. Returns whether it was written. Never throws: the setup it counts is
+ * already on chain, so a KV failure must not report that token as failed.
+ */
+async function storeInitCount(env, initKey, initsToday) {
+  try {
+    await env.KV.put(initKey, String(initsToday), { expirationTtl: 86400 });
+    return true;
+  } catch (err) {
+    console.error("Recipient init count write failed:", err.message);
+    return false;
+  }
+}
+
 // Workers KV refuses a second write to one key within a second ("KV PUT
 // failed: 429 Too Many Requests").
 const KV_SAME_KEY_WRITE_GAP_MS = 1000;
@@ -205,6 +220,7 @@ async function claimHotspot(env, entityKey) {
     // next broadcast (or the end of the loop) tries again.
     const claims = [];
     let recorded = null;
+    let initCountStored = true;
     for (const [tokenKey, rewardData] of claimableTokens) {
       try {
         // If recipient needs init, check daily limit
@@ -229,14 +245,6 @@ async function claimHotspot(env, entityKey) {
           rewardData.recipientExists !== false
         );
 
-        // Track successful init
-        if (needsInit) {
-          initsToday++;
-          await env.KV.put(initKey, String(initsToday), {
-            expirationTtl: 86400,
-          });
-        }
-
         claims.push({
           token: result.token,
           amount: rewardData.pending,
@@ -246,6 +254,13 @@ async function claimHotspot(env, entityKey) {
           explorerUrl: `https://solscan.io/tx/${result.txSignature}`,
         });
         recorded ??= await recordClaim(env, entityKey, claims);
+
+        // Count the setup this broadcast paid for. The rest of this request
+        // goes by initsToday even when the write fails.
+        if (needsInit) {
+          initsToday++;
+          initCountStored = await storeInitCount(env, initKey, initsToday);
+        }
       } catch (err) {
         console.error(`Claim failed for ${tokenKey}:`, err.message, err.stack);
         claims.push({
@@ -262,6 +277,9 @@ async function claimHotspot(env, entityKey) {
     } else if (recorded && claims.length > recorded.count) {
       await refreshClaimResults(env, entityKey, claims, recorded);
     }
+    // A setup count that couldn't be written gets one more try, so the daily
+    // budget isn't left short of a setup that was paid for.
+    if (!initCountStored) await storeInitCount(env, initKey, initsToday);
 
     console.log(JSON.stringify({
       event: "claim",
