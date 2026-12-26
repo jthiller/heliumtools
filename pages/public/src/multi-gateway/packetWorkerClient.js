@@ -66,6 +66,14 @@ export function reconnectSse() {
   ensureWorker().postMessage({ type: "reconnect_sse" });
 }
 
+// Close the stream and leave it closed until the next connect or reconnect.
+// Every open stream keeps the MultiGatewayHub Durable Object awake, and this
+// worker outlives the page's component, so nothing else closes it.
+export function disconnectSse() {
+  // Not ensureWorker(): with no worker there is no stream to close.
+  worker?.postMessage({ type: "disconnect_sse" });
+}
+
 // Register interest in a specific mac. Worker fetches the initial batch,
 // runs it through the segmenter, and resolves with the kept packets +
 // tracks summary. Live SSE packets for the same mac follow as broadcasts

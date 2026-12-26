@@ -158,12 +158,25 @@ function ensureSse() {
 // built-in auto-reconnect gives up once the server returns a non-2xx, and
 // can also silently stall after a tab suspension on mobile.
 function reconnectSse() {
-  clearStaleTimer();
-  if (eventSource) {
-    eventSource.close();
-    eventSource = null;
-  }
+  closeSse();
   ensureSse();
+}
+
+function closeSse() {
+  clearStaleTimer();
+  if (!eventSource) return;
+  // A closing socket can still deliver what was already on its way.
+  eventSource.onmessage = null;
+  eventSource.close();
+  eventSource = null;
+}
+
+// The page went away or stayed hidden. Nothing reopens the stream until the
+// page asks: the stale timer is cleared, and the rebuild after CLOSED only runs
+// for the current eventSource.
+function disconnectSse() {
+  closeSse();
+  setSseStatus("disconnected");
 }
 
 async function subscribePackets(mac) {
@@ -242,6 +255,9 @@ self.onmessage = async (e) => {
       break;
     case "reconnect_sse":
       reconnectSse();
+      break;
+    case "disconnect_sse":
+      disconnectSse();
       break;
   }
 };

@@ -283,9 +283,16 @@ instance and the same poll: WebSocket (`/ws`) and SSE (`/sse`).
   own and re-registers. The billing arithmetic — the one place these figures
   live — run against the account's real 2026-08 billing-period usage: one 128 MB
   DO pinned 24/7 is ≈ **329k GB-s/month** against the plan's 400k included, on
-  top of a measured ≈ 250k GB-s baseline (multi-gateway viewing), so the worst
-  realistic overage is ≈ **$2.24/mo**. Accepted deliberately at that number. If
-  the duration pool ever tightens, this is the line item to look at first.
+  top of a measured ≈ 250k GB-s baseline (multi-gateway viewing). Cloudflare
+  rounds usage above the included amount up to a full million GB-s, so going over
+  by any amount costs **$12.50** for that month. If the duration pool ever
+  tightens, this is the line item to look at first.
+- **A departed SSE client is only noticed with `enable_request_signal`** (in
+  `compatibility_flags`, `worker/wrangler.jsonc`). Without that flag
+  `request.signal` never aborts, and writes to the abandoned stream don't reject
+  either, so the client stays in `sseWriters`, `countSubscribers()` never gets
+  back to zero, and the DO stays awake until it restarts. With it, a client that
+  left is gone after the next tick. Measured in local workerd, 2026-12-26.
 - **Subscriber accounting** is `state.getWebSockets().length + sseWriters.size` —
   nothing persisted, and `countSubscribers()` is where that rationale is written
   down. The combined figure is what every call site wants: the shared connect

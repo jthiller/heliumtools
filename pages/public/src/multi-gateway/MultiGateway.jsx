@@ -47,11 +47,13 @@ import {
 import MapGL, { Source, Layer } from "react-map-gl/maplibre";
 import { DeckGL } from "@deck.gl/react";
 import { ScatterplotLayer } from "@deck.gl/layers";
+import { pauseWhileHidden } from "../lib/hiddenPause.js";
 import useDarkMode from "../lib/useDarkMode.js";
 import useMapCamera from "../lib/useMapCamera.js";
 import useMediaQuery from "../lib/useMediaQuery.js";
 import {
   connectSse,
+  disconnectSse,
   onWorkerEvent,
   reconnectSse,
   subscribePackets,
@@ -174,22 +176,29 @@ function useMultiGateway() {
     }),
   );
 
-  // Initial REST load + refresh on visibility return. The worker's SSE
-  // keeps gateway state live even when the tab is backgrounded, but mobile
-  // browsers occasionally suspend the worker mid-stream — the resumed
-  // EventSource is dead without firing an error. Visibility return both
-  // refreshes the gateway list via REST and pokes the worker to rebuild
-  // its SSE connection from scratch so live updates resume.
+  // Goes up each time the stream comes back after a pause, so an open
+  // inspector loads the packets it missed.
+  const [resumes, setResumes] = useState(0);
+
+  // Initial REST load + refresh on visibility return. The worker's SSE keeps
+  // gateway state live for a while when the tab is backgrounded, then it is
+  // closed (hiddenPause.js), because every open stream keeps the hub Durable
+  // Object awake. Mobile browsers also occasionally suspend the worker
+  // mid-stream, and the resumed EventSource is dead without firing an error. So
+  // visibility return always refreshes the gateway list via REST and has the
+  // worker rebuild its SSE connection from scratch.
   useEffect(() => {
     list.refresh();
-    const onVisible = () => {
-      if (document.visibilityState !== "visible") return;
-      list.refresh();
-      reconnectSse();
-    };
-    document.addEventListener("visibilitychange", onVisible);
+    const stop = pauseWhileHidden({
+      onPause: disconnectSse,
+      onVisible: (wasPaused) => {
+        list.refresh();
+        reconnectSse();
+        if (wasPaused) setResumes((n) => n + 1);
+      },
+    });
     return () => {
-      document.removeEventListener("visibilitychange", onVisible);
+      stop();
       list.cancel();
     };
   }, []);
@@ -277,7 +286,11 @@ function useMultiGateway() {
           break;
       }
     });
-    return off;
+    return () => {
+      off();
+      // The worker lives on after the page is left, and so would its stream.
+      disconnectSse();
+    };
   }, []);
 
   // Memoize derived counts so they are only recomputed when gateways changes,
@@ -299,7 +312,7 @@ function useMultiGateway() {
     };
   }, [gateways]);
 
-  return { gateways, gatewaysRef, summary, sseStatus, gatewaysLoaded };
+  return { gateways, gatewaysRef, summary, sseStatus, gatewaysLoaded, resumes };
 }
 
 // ---------------------------------------------------------------------------
@@ -700,7 +713,7 @@ function OuiCell({ devAddr, ouiLookup }) {
 // the Web Worker — see packetWorkerClient.
 // (Kept in this file to avoid exporting GatewayDetail's helper constellation —
 // FRAME_TYPES, FrameTypeBadge, NetIdCell, OuiCell, LiveTime, gatewayName.)
-function GatewayInspector({ mac, publicKey, region, ouiLookup, onClose }) {
+function GatewayInspector({ mac, publicKey, region, ouiLookup, resumes, onClose }) {
   const idRef = useRef(0);
   const [packets, setPackets] = useState([]);
   const [tracks, setTracks] = useState([]);
@@ -775,7 +788,9 @@ function GatewayInspector({ mac, publicKey, region, ouiLookup, onClose }) {
       off();
       unsubscribePackets(mac);
     };
-  }, [mac]);
+    // `resumes`: packets sent while the stream was paused only come with a
+    // new batch.
+  }, [mac, resumes]);
 
   // Hover state shared across chart, table, and (future) events bar so they
   // all light up together. `source` lets each surface decide what to render
@@ -2137,7 +2152,7 @@ function OnboardModal({ gateway, onClose, initialStep = "issue" }) {
 // ---------------------------------------------------------------------------
 
 export default function MultiGateway() {
-  const { gateways, gatewaysRef, summary, sseStatus, gatewaysLoaded } = useMultiGateway();
+  const { gateways, gatewaysRef, summary, sseStatus, gatewaysLoaded, resumes } = useMultiGateway();
   const [searchParams, setSearchParams] = useSearchParams();
   const [selectedMac, setSelectedMac] = useState(
     () => searchParams.get("mac") || null,
@@ -2295,6 +2310,7 @@ export default function MultiGateway() {
               publicKey={gateways.find((g) => g.mac === selectedMac)?.public_key}
               region={gateways.find((g) => g.mac === selectedMac)?.region}
               ouiLookup={ouiLookup}
+              resumes={resumes}
               onClose={() => selectMac(null)}
             />
           </div>
