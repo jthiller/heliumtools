@@ -62,8 +62,8 @@ const STREAM_STATES = {
  *
  * Reconnection is entirely native: the server opens with a retry: 3000 hint and
  * EventSource redials on its own, so there is no backoff logic here. The
- * close() calls are the part that matters. Every open stream pins the worker's
- * price hub Durable Object in memory, so navigating away has to drop it, and so
+ * close() calls are the part that matters. While any stream is open, the worker's
+ * price hub polls every 15 seconds, so navigating away has to drop it, and so
  * does a tab that stays in the background (hiddenPause.js).
  */
 function useHntPriceStream() {
@@ -540,7 +540,7 @@ export default function HntPriceTool() {
               <EndpointCard
                 path="/sse"
                 limit="500 subscribers, shared with /ws"
-                description="The same stream over Server-Sent Events, and the shortest integration on offer. One snapshot arrives on connect, then a new snapshot when the price changes. Change detection tracks the market price, so in practice a frame lands about every 15 seconds while trading is active; de-duplicate on oracle.publish_time if you only care about the on-chain price. Checks that produce nothing send a comment line instead, so something reaches you roughly every 15 seconds for as long as you are connected. A much longer gap means the stream is broken, not that the price is stable. The server opens with a retry: 3000 hint and EventSource reconnects on its own."
+                description="The same stream over Server-Sent Events, and the shortest integration on offer. One snapshot arrives on connect, then a new snapshot when the price changes. Change detection tracks the market price, so in practice a frame lands about every 15 seconds while trading is active; de-duplicate on oracle.publish_time if you only care about the on-chain price. Whenever 20 seconds pass without a snapshot the server sends a comment line, so something reaches you at least every 20 seconds for as long as you are connected. A much longer gap means the stream is broken, not that the price is stable. The server opens with a retry: 3000 hint and EventSource reconnects on its own."
                 snippet={JS_SSE}
               />
 

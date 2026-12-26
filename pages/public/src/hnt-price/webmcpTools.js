@@ -69,7 +69,7 @@ export const hntPriceTools = [
             transport: "Server-Sent Events",
             useFor: "Live browser displays and clients that want native reconnection and a liveness heartbeat.",
             behavior:
-              "Sends one snapshot on connect, changed snapshots at roughly 15-second checks, comment heartbeats when unchanged, and retry: 3000. Close EventSource when done.",
+              "Sends one snapshot on connect, changed snapshots at roughly 15-second checks, a comment heartbeat whenever 20 seconds pass without a snapshot, and retry: 3000. Ends the stream after 10 minutes without a snapshot, and EventSource reconnects. Close EventSource when done.",
             subscriberLimit: "500 concurrent subscribers shared with /ws",
           },
           websocket: {

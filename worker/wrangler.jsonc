@@ -4,10 +4,8 @@
     "main": "src/index.js",
     "compatibility_date": "2024-11-01",
     // enable_request_signal: without it `request.signal` never fires when a
-    // client goes away, and HntPriceHub only drops a departed /sse client once
-    // a write to its stream fails, a few alarm ticks later (about 55 s against
-    // 25 s in local workerd; production took under 30 s without the flag. See
-    // worker/src/tools/hnt-price/CLAUDE.md).
+    // client goes away. hnt-price's /sse needs it to take a departed client off
+    // HntPriceHub with the next write (worker/src/tools/hnt-price/handlers/sse.js).
     // Default only from compatibility date 2026-11-17. env.production inherits it.
     "compatibility_flags": [
         "nodejs_compat",
@@ -68,11 +66,10 @@
     //   HntPriceHub polls the HNT price (chain oracle + Jupiter) once per
     //     interval and fans the snapshot out to every WebSocket subscriber. See
     //     worker/src/tools/hnt-price/hub.js.
-    // Both classes are exported from src/index.js. Neither holds storage today —
-    // we still use new_sqlite_classes (the modern default, available on the Free
-    // plan) so storage is available later without another migration. Note:
-    // `new_classes` (legacy KV-backed storage) requires Workers Paid; the
-    // SQLite backend is what's available on every plan.
+    // Both classes are exported from src/index.js. HntPriceHub keeps one key in
+    // storage, MultiGatewayHub none. They are new_sqlite_classes, the default
+    // that is available on every plan; `new_classes` (legacy KV-backed storage)
+    // requires Workers Paid.
     //
     // The DO bindings/migrations are also declared in env.production below;
     // wrangler envs don't inherit top-level keys, so any env that needs a
