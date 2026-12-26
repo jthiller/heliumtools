@@ -287,12 +287,15 @@ instance and the same poll: WebSocket (`/ws`) and SSE (`/sse`).
   rounds usage above the included amount up to a full million GB-s, so going over
   by any amount costs **$12.50** for that month. If the duration pool ever
   tightens, this is the line item to look at first.
-- **A departed SSE client is only noticed with `enable_request_signal`** (in
-  `compatibility_flags`, `worker/wrangler.jsonc`). Without that flag
-  `request.signal` never aborts, and writes to the abandoned stream don't reject
-  either, so the client stays in `sseWriters`, `countSubscribers()` never gets
-  back to zero, and the DO stays awake until it restarts. With it, a client that
-  left is gone after the next tick. Measured in local workerd, 2026-12-26.
+- **A departed SSE client is dropped sooner with `enable_request_signal`** (in
+  `compatibility_flags`, `worker/wrangler.jsonc`). Without the flag
+  `request.signal` never aborts, so only the backstop is left: the alarm's write
+  to the abandoned stream has to reject, and that takes a few ticks to come back
+  through the hops in between. Measured in local workerd (wrangler 4.80),
+  2026-12-26, four runs each: without the flag a client that left was released
+  on the fourth tick, 50 to 58 s later; with it on the second tick, 20 to 28 s
+  later. Either way `countSubscribers()` gets back to zero and the teardown alarm
+  follows. Not measured on Cloudflare itself.
 - **Subscriber accounting** is `state.getWebSockets().length + sseWriters.size` —
   nothing persisted, and `countSubscribers()` is where that rationale is written
   down. The combined figure is what every call site wants: the shared connect
