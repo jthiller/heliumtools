@@ -78,25 +78,24 @@ test("when the hub goes away the stream ends, so that EventSource reconnects", a
 test("a stream that gets no snapshot for too long is ended, so that EventSource reconnects", async (t) => {
   const { ws, next } = await open(t);
   await next();
-  ws.message("1");
-  assert.equal(await next(), "data: 1\n\n");
+  t.mock.timers.tick(STALE_MS - 1);
+  ws.message("1"); // starts the wait over
   t.mock.timers.tick(STALE_MS - 1);
   assert.equal(ws.closed, false);
   t.mock.timers.tick(1);
   assert.ok(ws.closed);
-  let chunk;
-  do chunk = await next(); while (chunk === ": ping\n\n");
-  assert.equal(chunk, "end");
+  const read = [];
+  for (let chunk = await next(); chunk !== "end"; chunk = await next()) read.push(chunk);
+  assert.ok(read.includes("data: 1\n\n"));
 });
 
-test("each snapshot starts that wait over", async (t) => {
-  const { ws } = await open(t);
-  t.mock.timers.tick(STALE_MS - 1);
-  ws.message("1");
-  t.mock.timers.tick(STALE_MS - 1);
-  assert.equal(ws.closed, false);
-  t.mock.timers.tick(1);
-  assert.ok(ws.closed);
+test("a hub that can't be reached makes EventSource try again, not give up", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const res = await handleSse({}, { fetch: async () => { throw new Error("reset"); } });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "text/event-stream");
+  assert.equal(res.headers.get("access-control-allow-origin"), "*");
+  assert.equal(await res.text(), "retry: 3000\n\n");
 });
 
 test("the hub's refusal is passed on as it is", async () => {

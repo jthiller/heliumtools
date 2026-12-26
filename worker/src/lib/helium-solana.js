@@ -186,6 +186,8 @@ const RPC_TIMEOUT_MS = 10_000;
 export function rpcConnection(url) {
   return new Connection(url, {
     commitment: "confirmed",
+    // Not AbortSignal.timeout: HntPriceHub polls through this, and that timer
+    // would keep it awake and billed (see ./fetch.js).
     fetch: (input, init) => fetchWithTimeout(RPC_TIMEOUT_MS, input, init),
   });
 }

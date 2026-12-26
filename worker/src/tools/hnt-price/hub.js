@@ -103,8 +103,13 @@ export class HntPriceHub {
     if (upgrade !== "websocket") {
       return new Response("Expected websocket upgrade", { status: 426 });
     }
-    // Before upgrading: a 503 the client can read beats an accepted socket.
-    if (this.countSubscribers() >= MAX_SUBSCRIBERS) return this.refuseOverCeiling();
+    // Before upgrading: a 503 the client can read beats an accepted socket. It
+    // carries `corsHeaders` because the Worker hands it to /sse clients as it is:
+    // without them a browser reports an opaque CORS failure instead of the 503
+    // that explains itself. On a WebSocket handshake they are simply inert.
+    if (this.countSubscribers() >= MAX_SUBSCRIBERS) {
+      return new Response("Too many subscribers", { status: 503, headers: corsHeaders });
+    }
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
@@ -125,13 +130,6 @@ export class HntPriceHub {
     }
 
     return new Response(null, { status: 101, webSocket: client });
-  }
-
-  // It carries `corsHeaders` because the Worker hands it to /sse clients as it
-  // is: without them a browser reports an opaque CORS failure instead of the 503
-  // that explains itself. On a WebSocket handshake they are simply inert.
-  refuseOverCeiling() {
-    return new Response("Too many subscribers", { status: 503, headers: corsHeaders });
   }
 
   // The snapshot a connecting client is sent first: the last broadcast, or for the

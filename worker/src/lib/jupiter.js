@@ -59,6 +59,8 @@ export async function fetchJupiterUsdPrices(env, mints) {
   return prices;
 }
 
+// Not AbortSignal.timeout: HntPriceHub polls through this, and that timer would
+// keep it awake and billed (see ./fetch.js).
 function requestPrices(mints, apiKey) {
   return fetchWithTimeout(TIMEOUT_MS, `${JUPITER_PRICE_URL}?ids=${mints.join(",")}`, {
     headers: apiKey ? { "x-api-key": apiKey } : undefined,

@@ -19,9 +19,17 @@ function stub(answer) {
 
 test("the answer comes through, and no timer is left behind", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const seen = stub(() => Response.json({ ok: 1 }, { status: 429, statusText: "Slow down" }));
+  const seen = stub(() => Response.json({ ok: 1 }, {
+    status: 429,
+    statusText: "Slow down",
+    headers: { "Retry-After": "2", "Content-Encoding": "gzip", "Content-Length": "999" },
+  }));
   const res = await fetchWithTimeout(50, "https://x.test/", { method: "POST" });
   assert.deepEqual([res.status, res.statusText, res.ok], [429, "Slow down", false]);
+  assert.equal(res.headers.get("content-type"), "application/json");
+  assert.equal(res.headers.get("retry-after"), "2");
+  assert.equal(res.headers.get("content-encoding"), null);
+  assert.equal(res.headers.get("content-length"), null);
   assert.deepEqual(await res.json(), { ok: 1 });
   assert.equal(seen.init.method, "POST");
   t.mock.timers.tick(60);

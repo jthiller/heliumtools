@@ -196,7 +196,7 @@ Cloudflare, the hub's Metrics tab shows it as duration.
   `state.acceptWebSocket`, `armHeartbeat()`, and an immediate snapshot frame from
   `replaySnapshotJson()` — the `server.send` is wrapped in try/catch, so a
   failed send just means the client waits for the next change.
-- **The 503 refusal** (`refuseOverCeiling()`) carries `corsHeaders`: the Worker
+- **The 503 refusal** carries `corsHeaders`: the Worker
   hands it to `/sse` clients as it is, and without them a browser would report an
   opaque CORS failure. They are inert on a WebSocket handshake.
 - **The ceiling is soft**, by however many connects are in flight across those
@@ -261,8 +261,10 @@ A Worker is billed for CPU time, not for how long a response stays open, so an
 open stream costs next to nothing here, whereas in the DO it cost all of the
 above.
 
-- **Connect**: ask the hub for `/ws`. No socket in the answer means the hub
-  refused, and its 503 is returned as it is. Otherwise write `retry: 3000`, then
+- **Connect**: ask the hub for `/ws`. If that throws (the hub restarting for a
+  deploy), answer with an event stream that holds only `retry: 3000` and ends,
+  because an error status would end an `EventSource` for good. No socket in the
+  answer means the hub refused, and its 503 is returned as it is. Otherwise write `retry: 3000`, then
   `accept()` the socket, which delivers the hub's replay as the first event.
 - **Each hub frame** becomes `data: <json>\n\n`. The hub sends `JSON.stringify`
   output, which never contains a raw newline.

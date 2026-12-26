@@ -28,8 +28,24 @@ const encoder = new TextEncoder();
 const RETRY_HINT = encoder.encode("retry: 3000\n\n");
 const PING = encoder.encode(": ping\n\n");
 
+const HEADERS = {
+  "Content-Type": "text/event-stream",
+  // The stream is live: nothing in it may be replayed from a cache.
+  "Cache-Control": "no-store",
+  ...corsHeaders,
+};
+
 export async function handleSse(request, hub) {
-  const upstream = await hub.fetch("https://hub/ws", { headers: { Upgrade: "websocket" } });
+  let upstream;
+  try {
+    upstream = await hub.fetch("https://hub/ws", { headers: { Upgrade: "websocket" } });
+  } catch (err) {
+    // The hub couldn't be reached, as when it restarts for a deploy. An error
+    // status would end an EventSource for good. A stream that ends at once
+    // makes it try again.
+    console.error("hnt-price sse: hub unreachable", err?.message);
+    return new Response(RETRY_HINT, { headers: HEADERS });
+  }
   const ws = upstream.webSocket;
   // The hub refused (503 at the subscriber ceiling). Its answer carries the CORS
   // headers a cross-origin EventSource needs.
@@ -88,12 +104,5 @@ export async function handleSse(request, hub) {
   // A signal that fired during the await above never calls the listener.
   if (request.signal?.aborted) end();
 
-  return new Response(readable, {
-    headers: {
-      "Content-Type": "text/event-stream",
-      // The stream is live: nothing in it may be replayed from a cache.
-      "Cache-Control": "no-store",
-      ...corsHeaders,
-    },
-  });
+  return new Response(readable, { headers: HEADERS });
 }

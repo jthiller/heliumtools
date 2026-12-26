@@ -25,7 +25,7 @@ export async function handleHntPriceRequest(request, env, ctx) {
     return handleInstant(request, env);
   }
 
-  // /ws and /sse — the two streaming surfaces, both served by the same
+  // /ws and /sse — the two streaming surfaces, both fed by the same
   // HntPriceHub Durable Object instance.
   //
   // Why: one DO instance polls the chain + Jupiter once per interval and fans
