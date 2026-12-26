@@ -1,8 +1,8 @@
 // Closes a page's live stream once its tab has been hidden for a while.
 //
-// Our streams end in Durable Objects that Cloudflare bills for as long as they
-// are awake, and one open stream keeps its object awake. A tab forgotten in the
-// background would do that around the clock.
+// An open Multi-Gateway stream keeps a Durable Object awake, which Cloudflare
+// bills for all of that time, and an open price stream makes one poll every 15
+// seconds. A tab forgotten in the background would do that around the clock.
 
 /** How long a hidden tab keeps its stream, so a quick look elsewhere costs nothing. */
 export const HIDDEN_PAUSE_MS = 5 * 60_000;

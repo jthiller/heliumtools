@@ -62,8 +62,8 @@ const STREAM_STATES = {
  *
  * Reconnection is entirely native: the server opens with a retry: 3000 hint and
  * EventSource redials on its own, so there is no backoff logic here. The
- * close() calls are the part that matters. Every open stream pins the worker's
- * price hub Durable Object in memory, so navigating away has to drop it, and so
+ * close() calls are the part that matters. While any stream is open, the worker's
+ * price hub polls every 15 seconds, so navigating away has to drop it, and so
  * does a tab that stays in the background (hiddenPause.js).
  */
 function useHntPriceStream() {

@@ -9,6 +9,7 @@
 import { Connection, PublicKey, TransactionInstruction, SystemProgram } from "@solana/web3.js";
 import { sha256 } from "js-sha256";
 import bs58 from "bs58";
+import { fetchWithTimeout } from "./fetch.js";
 import { rpc } from "./solanaRpc.js";
 import { kvGetJson, kvPutJson } from "./kv.js";
 import { mapLimit } from "./async.js";
@@ -185,7 +186,7 @@ const RPC_TIMEOUT_MS = 10_000;
 export function rpcConnection(url) {
   return new Connection(url, {
     commitment: "confirmed",
-    fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(RPC_TIMEOUT_MS) }),
+    fetch: (input, init) => fetchWithTimeout(RPC_TIMEOUT_MS, input, init),
   });
 }
 

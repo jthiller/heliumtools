@@ -135,7 +135,7 @@ Two things to know:
   own: reconnect when the socket closes, and optionally after silence far longer
   than you would expect. Intermediate proxies and mobile radios can drop a socket
   without either end noticing. If you want a guaranteed heartbeat, use `/sse`,
-  which sends a comment frame on any check that produced no data.
+  which sends a comment line whenever 15 seconds pass without a snapshot.
 
 Browser example with reconnect and backoff:
 
@@ -197,9 +197,9 @@ What arrives on the stream:
   so expect a frame at roughly that cadence while trading is active. A frame does
   not mean the oracle advanced; de-duplicate on `oracle.publish_time` if that is
   all you care about.
-- A comment line (`: ping`) on any 15-second check that produced no snapshot.
+- A comment line (`: ping`) whenever 15 seconds pass without a snapshot.
   `EventSource` discards comments, so you never see it in your handler. Between
-  the two, something reaches you roughly every 15 seconds for as long as you are
+  the two, something reaches you at least every 15 seconds for as long as you are
   connected. That is what keeps proxies and mobile networks from culling a stream
   that has gone quiet. A gap much longer than that means the stream is broken,
   not that the price is stable.
@@ -336,7 +336,6 @@ endpoint at each Cloudflare location; a 429 from that cap carries
   `/instant` only where you genuinely need a fresh read. The rate limits reflect
   the relative cost of each.
 - Between the two streams, `/sse` is the lowest-effort integration. It is one
-  line, and reconnection is handled for you. `/ws` is the leaner of the two on
-  our side, and it is the better pick if you already have a WebSocket client or
-  want to control reconnect behavior yourself. Both carry the identical payload
+  line, and reconnection is handled for you. `/ws` is the better pick if you
+  already have a WebSocket client or want to control reconnect behavior yourself. Both carry the identical payload
   on the identical schedule, so the choice is purely about your side.

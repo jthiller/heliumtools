@@ -7,6 +7,7 @@
 import { corsHeaders, jsonResponse } from "../../lib/response.js";
 import { handleCurrent } from "./handlers/current.js";
 import { handleInstant } from "./handlers/instant.js";
+import { handleSse } from "./handlers/sse.js";
 
 export async function handleHntPriceRequest(request, env, ctx) {
   const url = new URL(request.url);
@@ -36,9 +37,12 @@ export async function handleHntPriceRequest(request, env, ctx) {
     }
     const id = env.HNT_PRICE_HUB.idFromName("hub");
     const stub = env.HNT_PRICE_HUB.get(id);
+    // The Worker keeps the SSE stream itself, because one that ends in the DO
+    // would keep it awake (see handlers/sse.js).
+    if (pathname === "/sse") return handleSse(request, stub);
     // Forwarded as-is: the top-level router already rebased this request onto
-    // `/ws` or `/sse` (the paths the DO matches), carrying over the
-    // `Upgrade`/`Sec-WebSocket-Key` headers where they apply.
+    // `/ws` (the path the DO matches), carrying over the
+    // `Upgrade`/`Sec-WebSocket-Key` headers.
     return stub.fetch(request);
   }
 

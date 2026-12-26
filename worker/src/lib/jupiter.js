@@ -11,6 +11,8 @@
 // started returning 401, and it is the sole price source for two surfaces, so
 // this moved ahead of the deadline rather than after it.
 
+import { fetchWithTimeout } from "./fetch.js";
+
 const JUPITER_PRICE_URL = "https://api.jup.ag/price/v3";
 
 // One ceiling for both consumers; a hung Jupiter must not hold a request open.
@@ -58,8 +60,7 @@ export async function fetchJupiterUsdPrices(env, mints) {
 }
 
 function requestPrices(mints, apiKey) {
-  return fetch(`${JUPITER_PRICE_URL}?ids=${mints.join(",")}`, {
+  return fetchWithTimeout(TIMEOUT_MS, `${JUPITER_PRICE_URL}?ids=${mints.join(",")}`, {
     headers: apiKey ? { "x-api-key": apiKey } : undefined,
-    signal: AbortSignal.timeout(TIMEOUT_MS),
   });
 }

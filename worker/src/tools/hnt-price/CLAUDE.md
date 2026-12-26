@@ -19,7 +19,7 @@ Four surfaces, in increasing cost per call:
 |---|---|---|
 | `GET /current` | KV read | polling, dashboards, docs pages |
 | `GET /ws` | one poll shared across all subscribers | live displays |
-| `GET /sse` | the same shared poll, plus a pinned DO for as long as anyone is connected | live displays where an `EventSource` one-liner beats a WebSocket client |
+| `GET /sse` | the same shared poll | live displays where an `EventSource` one-liner beats a WebSocket client |
 | `GET /instant` | one chain read + one Jupiter fetch, per call | one-off display, transaction construction |
 
 ## Two prices, both surfaced
@@ -57,12 +57,12 @@ for the cron.
   live on every call, and write-through-freshens the shared snapshot. 502 when
   both sources fail (`PriceUnavailableError`), 500 otherwise (canned message).
   15 req/min/IP (`rl:hntprice-instant`).
-- `GET /ws` and `GET /sse` — the two streaming surfaces, forwarded **as-is** to
-  the `HntPriceHub` Durable Object (`idFromName("hub")`) from one shared branch.
-  No rewrite needed: the top-level router already rebased the request onto `/ws`
-  or `/sse` — the paths the DO matches — with the `Upgrade`/`Sec-WebSocket-Key`
-  headers carried over where they apply. Both are guarded on the binding existing
-  (500 if missing), so neither is reachable without it. `/sse` is a plain
+- `GET /ws` and `GET /sse` — the two streaming surfaces, both fed by the
+  `HntPriceHub` Durable Object (`idFromName("hub")`). `/ws` is forwarded to it
+  **as-is**: the top-level router already rebased the request onto `/ws`, the
+  path the DO matches, with the `Upgrade`/`Sec-WebSocket-Key` headers carried
+  over. `/sse` is answered by the Worker itself (`handlers/sse.js`, below). Both
+  are guarded on the binding existing (500 if missing). `/sse` is a plain
   cross-origin fetch and therefore IS subject to CORS, unlike the WebSocket
   upgrade: its 200 and its 503 both carry `corsHeaders`.
 
@@ -79,14 +79,14 @@ The README tells consumers to always include a path segment.
 - `fetchSpotPrice(env)` — a thin wrapper over
   `fetchJupiterUsdPrices(env, [HNT mint])` from the shared
   `worker/src/lib/jupiter.js` (Jupiter Price v3 on the keyed `api.jup.ag` host,
-  `JUPITER_API_KEY` when set, `AbortSignal.timeout(10s)`, response keyed by mint
+  `JUPITER_API_KEY` when set, a 10s timeout, response keyed by mint
   with `usdPrice`). That lib
   is the single Jupiter client, shared with wallet-dashboard's
   `services/prices.js`; the difference is only posture — a missing quote is a
   failed source here, a null row there. CoinGecko is intentionally avoided
   (blocks Worker egress IPs).
 - `buildSnapshot(env)` — the actual work: fetches both sources with
-  `Promise.allSettled` (each with a 10s `AbortSignal.timeout`, including the
+  `Promise.allSettled` (each with a 10s timeout, including the
   chain reads via `rpcConnection`'s `fetch` override), assembles the payload,
   `kvPutJson`s it, returns it. Always live; no lock. Used by `/instant` and the
   hub's alarm poll (the singleton DO serializes its own polls, so a lock there
@@ -115,10 +115,10 @@ The README tells consumers to always include a path segment.
   fetchers are deliberately module-private.)
 
 The `Connection` comes from `rpcConnection(env.SOLANA_RPC_URL)` in the shared
-`worker/src/lib/helium-solana.js` — a 10s `AbortSignal.timeout` on every RPC
-round trip, at "confirmed". `oracleRead` is `async`, so a missing/malformed URL
-rejects the oracle read only and degrades to a spot-only snapshot rather than
-killing the refresh.
+`worker/src/lib/helium-solana.js` — a 10s timeout on every RPC
+round trip (`fetchWithTimeout`), at "confirmed". `oracleRead` is `async`, so a
+missing/malformed URL rejects the oracle read only and degrades to a spot-only
+snapshot rather than killing the refresh.
 
 ### `PriceUpdateV2` layout (little-endian throughout)
 
@@ -154,8 +154,31 @@ range.
 ### Durable Object: `HntPriceHub` (`hub.js`)
 
 One instance globally (fixed name `"hub"`) polls the price and fans it out, so N
-streaming subscribers cost one poll rather than N. Two transports ride the same
-instance and the same poll: WebSocket (`/ws`) and SSE (`/sse`).
+streaming subscribers cost one poll rather than N. It speaks WebSocket only: a
+`/ws` client is connected to it directly, a `/sse` client through the Worker.
+
+**It has to be able to sleep between polls.** Cloudflare bills a DO for all the
+time it is awake or can't hibernate. One 128 MB DO kept awake around the clock is
+≈ 11,000 GB-s a day, ≈ 330k a month, against the 400k a month the plan includes
+for the whole account; going over by any amount costs **$12.50**, because the
+overage is rounded up to a full million GB-s. One client is enough to cause that:
+in the week to 2026-12-26 a single browser tab on docs.helium.com held 88% of the
+`/sse` connection time, and the hub was awake all day.
+
+Three things keep a DO awake, and the hub must have none of them between two
+polls:
+
+- **An open response stream.** That is why `/sse` ends in the Worker.
+- **A pending timer**, `AbortSignal.timeout()` included: it lives until it fires,
+  also when the answer came long before. The poll's requests therefore go through
+  `fetchWithTimeout` (`worker/src/lib/fetch.js`), whose timer ends with the
+  request.
+- **An unfinished outgoing request or connection.**
+
+Checked in local workerd on 2026-12-26 with one client connected: the hub was
+evicted between two polls for a `/ws` and for a `/sse` client, and stayed
+resident when only the request timers were put back to `AbortSignal.timeout`. On
+Cloudflare, the hub's Metrics tab shows it as duration.
 
 - **Bindings/migration**: `HNT_PRICE_HUB` binding + a `new_sqlite_classes`
   migration (`v2-hnt-price-hub`) in `worker/wrangler.jsonc`, declared in **both**
@@ -169,46 +192,23 @@ instance and the same poll: WebSocket (`/ws`) and SSE (`/sse`).
   `state.acceptWebSocket`, `armHeartbeat()`, and an immediate snapshot frame from
   `replaySnapshotJson()` — the `server.send` is wrapped in try/catch, so a
   failed send just means the client waits for the next change.
-- **The 503 refusal lives in one place.** `refuseOverCeiling()` builds it for
-  both connect paths, always with `corsHeaders` — required on `/sse` (an ordinary
-  cross-origin fetch, which would otherwise surface as an opaque CORS failure)
-  and inert on a WebSocket handshake, so the two refusals are byte-identical.
-- **SSE connect** (`handleSse`): the same 503 ceiling over the same combined
-  count, then `replaySnapshotJson()` (memory/KV, nothing registered yet — a
-  throw or a client abort here propagates with nothing to clean up), then
-  register-then-arm in the WS path's order: create the `TransformStream`, add
-  the writer to `this.sseWriters`, and `await ensureScheduled()`. Because the
-  writer is already a term in `countSubscribers()` when the arming storage ops
-  run (and the input gate serializes around them), a pending teardown alarm can
-  never observe an empty roster and strip the poll from a live client — no
-  special-case guard needed. Then the `abort` listener goes on `request.signal`
-  (optional-chained), followed by an already-aborted check (a signal that fired
-  during the awaits never calls a listener added afterwards; a failing write is
-  the backstop for aborts that arrive with no signal at all), and one opening
-  chunk of `retry: 3000` plus the replay payload.
-  Response headers: `text/event-stream`, `Cache-Control: no-store`, `corsHeaders`.
+- **The 503 refusal** (`refuseOverCeiling()`) carries `corsHeaders`: the Worker
+  hands it to `/sse` clients as it is, and without them a browser would report an
+  opaque CORS failure. They are inert on a WebSocket handshake.
 - **The ceiling is soft**, by however many connects are in flight across those
   awaits. It is a fan-out comfort limit, not an invariant.
-- **`replaySnapshotJson()`** is the single connect-time replay, shared by both
-  transports so a client cannot tell from its first frame which one it picked:
-  `this.lastBroadcast` (memory) first, `getStoredSnapshot(env)` second, and on
-  the KV path it seeds `this.lastBroadcast` with the same `{ key, json }` shape
-  the broadcast path stores — but only when still unset after the KV await: an
-  alarm tick can broadcast mid-read, and its newer frame must win or the change
-  key would move backwards and re-send an unchanged price.
+- **`replaySnapshotJson()`** is the connect-time replay: the last broadcast from
+  DO storage (`LAST_KEY`) first, `getStoredSnapshot(env)` second. An alarm tick can
+  broadcast during the KV read, and its newer frame then wins. For the first
+  client of a roster the replay is stored as the last broadcast, so the next tick
+  doesn't repeat it; not when others are connected, who haven't had it. Don't
+  replay from KV while a last broadcast exists: KV reads can be a minute old, and
+  a client that got an old price would keep it until the price changes again.
 - **Alarm (`ALARM_HEARTBEAT_MS` = 15s)**: with subscribers, `buildSnapshot`
   (lock-free — the singleton DO serializes its own polls) + `broadcastIfChanged`,
-  then the SSE keepalive **only if that broadcast sent nothing**, then re-arm
-  (re-checking the count, since a client can leave mid-refresh); with none, clear
-  `lastBroadcast` and do **not** reschedule so the DO hibernates cleanly.
-  `broadcastIfChanged` returns whether it put a frame on the wire, which is what
-  gates the ping: a data frame already proves the stream is alive, so the comment
-  covers exactly the quiet ticks. A refresh failure is logged and nothing is
-  broadcast — clients keep their last price — but the `sent` flag stays false, so
-  a failed poll still pings, which is when an SSE client most needs to know the
-  stream is alive. The teardown branch has no SSE registry to sweep: SSE writers
-  are a term in `countSubscribers()`, so a total of zero structurally means the
-  registry is already empty.
+  then re-arm (re-checking the count, since a client can leave mid-refresh); with
+  none, delete `LAST_KEY` and do **not** reschedule. A refresh
+  failure is logged and nothing is broadcast — clients keep their last price.
 - **Alarm arming is ensure-style, through one chokepoint.** `ensureScheduled()`
   is the only place the heartbeat-vs-teardown decision is made
   (`countSubscribers() > 0 ? armHeartbeat() : armTeardown()`); `webSocketClose`,
@@ -236,80 +236,44 @@ instance and the same poll: WebSocket (`/ws`) and SSE (`/sse`).
 - **Edge-triggered broadcast**: `broadcastIfChanged` compares a cheap change key,
   `${spot.usd}|${oracle.publish_time}`. `snapshot_at` is deliberately **not** in
   the key — including it would turn the stream into an unconditional 15s ping.
-- **Fan-out**: `broadcast()` sends the JSON to every socket (per-socket
+  The last broadcast is in DO storage (`LAST_KEY`), not in memory: the hub
+  hibernates between most ticks, and would otherwise send an unchanged price again
+  on every one.
+- **Fan-out**: `broadcast()` sends the JSON to every socket, with a per-socket
   `try/catch` that swallows errors — Cloudflare fires `webSocketClose` for a dead
-  socket) and then, **only when `sseWriters` is non-empty**, encodes the same
-  JSON as `data: <json>\n\n` once and hands that chunk to `sendSse()`. In the
-  WS-only steady state the framed copy is never built. `sendSse(chunk)` takes an
-  already-encoded chunk (the ping is encoded once at module scope as
-  `SSE_PING_CHUNK`) and loops the registry; an empty loop is its own no-op, so it
-  carries no guard of its own. SSE writes are **fired, not awaited**: awaiting
-  inside `alarm()` would let one subscriber that stopped reading apply
-  backpressure and stall the poll for everyone, and a writer queues chunks in
-  order regardless. Losing the promise is safe here specifically because an open
-  response stream pins the DO in memory, so the isolate is resident to finish the
-  write. A rejected write is how a departed client usually announces itself, and
-  it routes into `releaseSse()`, the same path the abort listener uses.
-- **Writers never throw synchronously.** Per the Streams spec, `write()` and
-  `close()` on a closed, errored, or released writer return a **rejected
-  promise** — they do not throw. So `writeSse` is just
-  `writer.write(chunk).catch(() => this.releaseSse(writer))` and `releaseSse`
-  closes with a bare `.catch(() => {})`. Don't reintroduce a sync `try/catch`
-  around either; it can only ever be dead code.
-- **`releaseSse(writer)`** is the one SSE removal path: delete from the registry
-  (idempotent, so abort and write-failure can both fire), close the writer with
-  its rejection swallowed, then `ensureScheduled()` so an SSE departure lands on
-  the same heartbeat-or-teardown decision a `webSocketClose` does.
-- **Keepalive is SSE-only, and only on quiet ticks.** A tick that broadcast a
-  data frame has already proven the stream is alive; every other tick — a
-  no-change poll or a failed one — writes a `: ping\n\n` comment frame to the SSE
-  registry. Nothing is ever written to the sockets: WS silence is documented as
-  healthy and the runtime keeps the connection live underneath. An SSE stream is
-  an ordinary HTTP response that proxies and mobile networks cull when it goes
-  quiet, and `EventSource` has no ping of its own to notice. The net contract is
-  that an SSE client sees at least one frame per tick, of one kind or the other.
-  The comment is discarded by every client and rides an alarm already running, so
-  it is free.
-- **Hibernation**: sockets use the Hibernation API, so the DO may be evicted
-  between alarms. `this.lastBroadcast` is wiped on wake (worst case: one
-  duplicate frame). Only `storage.setAlarm` survives, never `setTimeout`. Every
-  wake path that changes the roster (`webSocketClose`/`Error`, `alarm`, an
-  inbound fetch) re-arms the alarm while subscribers remain.
-- **SSE is NOT hibernatable, and that is the feature's real cost.** An open
-  response stream pins the DO in memory, so the instance cannot hibernate while
-  any SSE client is connected, and `this.sseWriters` — unlike the websocket
-  roster, which the runtime owns — is plain memory that dies with the isolate.
-  Survivable rather than correct-by-construction: `EventSource` reconnects on its
-  own and re-registers. The billing arithmetic — the one place these figures
-  live — run against the account's real 2026-08 billing-period usage: one 128 MB
-  DO pinned 24/7 is ≈ **329k GB-s/month** against the plan's 400k included, on
-  top of a measured ≈ 250k GB-s baseline (multi-gateway viewing). Cloudflare
-  rounds usage above the included amount up to a full million GB-s, so going over
-  by any amount costs **$12.50** for that month. If the duration pool ever
-  tightens, this is the line item to look at first.
-- **A departed SSE client is dropped sooner with `enable_request_signal`** (in
-  `compatibility_flags`, `worker/wrangler.jsonc`). Without the flag
-  `request.signal` never aborts, so only the backstop is left: the alarm's write
-  to the abandoned stream has to reject, and that takes a few ticks to come back
-  through the hops in between. Measured in local workerd (wrangler 4.80),
-  2026-12-26, four runs each: without the flag a client that left was released
-  on the fourth tick, 50 to 58 s later; with it on the second tick, 20 to 28 s
-  later. Either way `countSubscribers()` gets back to zero and the teardown alarm
-  follows. Production, still without the flag, was already as quick
-  (2026-12-26): the hub's last alarm came 27 s after a test client was killed,
-  and 5 to 30 s after 22 earlier streams ended. So the flag is not what lets the
-  hub sleep. When it is awake all day, a client is really connected: in the week
-  to 2026-12-26 that was one browser tab on docs.helium.com, which held 88% of
-  the `/sse` connection time.
-- **Subscriber accounting** is `state.getWebSockets().length + sseWriters.size` —
-  nothing persisted, and `countSubscribers()` is where that rationale is written
-  down. The combined figure is what every call site wants: the shared connect
-  ceiling (a subscriber costs the same fan-out either way), the alarm's
-  heartbeat-vs-teardown branch (an SSE-only audience must keep the poll running),
-  and every roster check on close/error/release (the last client to leave is the
-  last one of **either** kind). Because SSE writers are a term in the sum, a zero
-  total *means* an empty SSE registry — the invariant the teardown branch rests
-  on.
+  socket.
+- **Hibernation**: sockets use the Hibernation API, so the DO is evicted between
+  alarms and its memory is wiped. Storage and the alarm survive, `setTimeout`
+  doesn't. Every wake path that changes the roster (`webSocketClose`/`Error`,
+  `alarm`, an inbound fetch) re-arms the alarm while subscribers remain.
+- **Subscriber accounting** is `state.getWebSockets().length`: every `/ws` client
+  and one socket for each `/sse` client. Nothing is persisted. It decides the
+  shared connect ceiling and the alarm's heartbeat-vs-teardown branch.
+
+### SSE (`handlers/sse.js`)
+
+The Worker holds the client's stream and listens to the hub over one WebSocket.
+A Worker is billed for CPU time, not for how long a response stays open, so an
+open stream costs next to nothing here, whereas in the DO it cost all of the
+above.
+
+- **Connect**: ask the hub for `/ws`. No socket in the answer means the hub
+  refused, and its 503 is returned as it is. Otherwise write `retry: 3000`, then
+  `accept()` the socket, which delivers the hub's replay as the first event.
+- **Each hub frame** becomes `data: <json>\n\n`. The hub sends `JSON.stringify`
+  output, which never contains a raw newline.
+- **Keepalive**: `: ping\n\n` whenever `PING_MS` (15s) pass without a frame. The
+  timer starts over with every write, so the README's promise holds: something at
+  least every 15 seconds. The timer is in the Worker, never in the hub.
+- **The end**: the client's abort signal, a rejected write, or the hub's socket
+  closing. All three close both the socket, which takes the client off the hub's
+  roster, and the stream, so that `EventSource` reconnects. The signal needs
+  `enable_request_signal` in `worker/wrangler.jsonc`. In local workerd
+  (2026-12-26) it fired with the next write, so a departed client was gone after
+  10 to 14 s; without the flag it was still on the roster after 40 s.
+- **Writes are not awaited**; a writer queues its chunks in order. Per the
+  Streams spec `write()` and `close()` never throw synchronously, they return a
+  rejected promise, so a `.catch` is enough.
 
 ### Cron
 
@@ -335,11 +299,11 @@ It is two things at once:
 - **A live demo.** The hero ticker is a real `EventSource` on `/sse`, not a
   mock: spot price, `oracle.mint_price_usd`, `dc_per_hnt`, a connect/live/
   reconnect/offline status pill off `readyState`, and a client-ticked "last
-  frame" age. Reconnect is left entirely to `EventSource` (the DO's
+  frame" age. Reconnect is left entirely to `EventSource` (the server's
   `retry: 3000` hint drives it); the `useEffect` cleanup **must** keep calling
-  `close()`, because an open SSE stream pins the `HntPriceHub` DO in memory and a
-  leaked stream per navigation is a real cost. Both payload halves are
-  null-checked and render a placeholder rather than `NaN`.
+  `close()`: a leaked stream holds one of the 500 places and keeps the hub
+  polling. Both payload halves are null-checked and render a placeholder rather
+  than `NaN`.
 - **Human-readable docs.** One card per endpoint (path, rate limit, "use for",
   copyable snippet), live "Try it" buttons on `/current` and `/instant` that
   print the real JSON response (429s surface `retryAfterSeconds`), the two-prices
@@ -420,17 +384,16 @@ whose callers can tolerate a skipped refresh).
 - **WS clients get no pings and no heartbeat frames.** The stream is
   edge-triggered on price change, so silence is normal. Clients must reconnect on
   close (and optionally on prolonged silence); the README's example shows the
-  backoff. **SSE is the opposite** — something every tick, a data frame or a
-  `: ping` comment, so a quiet `/sse` stream past ~15s really is broken. Don't
+  backoff. **SSE is the opposite** — a data frame or a `: ping` comment at least
+  every 15s, so a quiet `/sse` stream past ~15s really is broken. Don't
   "unify" the two by adding pings to WS (it would waste a frame per socket per
   tick on a transport the runtime already keeps alive) or by dropping them from
   SSE (idle HTTP responses get culled and `EventSource` cannot tell).
-- **An SSE audience, not a WS one, is what pins the DO.** Websockets hibernate;
-  an open SSE response stream does not, so a single connected `/sse` client keeps
-  one instance resident indefinitely. Sized and accepted — the DO section above
-  carries the billing arithmetic — but it is a step change in the cost shape, not
-  a rounding error, and the same duration pool is shared with `MultiGatewayHub`,
-  so watch it if multi-gateway viewing grows.
+- **Nothing may keep the hub awake between polls**: no response stream, no timer,
+  no `AbortSignal.timeout()`, no open connection (see the DO section). It fails
+  silently, as a bill. The duration pool is shared with `MultiGatewayHub`, which
+  is awake for as long as anyone is connected, because it holds its upstream
+  streams.
 - **`wrangler.jsonc` DO config must exist in BOTH the top-level block and
   `env.production`.** Wrangler envs do not inherit top-level keys, and migrations
   are cumulative — keep the full ordered list in both places and only append.
