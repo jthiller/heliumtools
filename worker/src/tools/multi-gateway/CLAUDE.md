@@ -293,20 +293,27 @@ memo-gated) to avoid a re-render cascade.
   gateways" above). Pure module, no React; unit-tested in `gatewayList.test.js`.
 - `packetWorkerClient.js` — main-thread API for the packet Web Worker.
   Request/response calls (`subscribePackets`/`unsubscribePackets`) are matched by
-  `requestId`; broadcasts (`subscribed_packet`, `cached_packets`, `sse_uplink`,
+  `requestId`; broadcasts (`subscribed_packet`, `cached_packets`, `missed_packets`, `sse_uplink`,
   `gateway_connect`, …) go to every `onWorkerEvent` listener. The worker is
   spawned lazily and lives until the tab is closed, also after the visitor has
   gone on to another tool, so the page has to close the stream itself
   (`disconnectSse`): when it unmounts, and once the tab has been hidden for 5
   minutes (`lib/hiddenPause.js`). When the tab is shown again the stream is
-  rebuilt and an open inspector loads its packets again (`refreshPackets`), which
-  replaces what it shows only once the new batch is there. One stream left open
-  keeps the hub Durable Object awake, which is about 11,000 GB-s a day.
+  rebuilt, and the worker fetches the backfill for each open inspector and
+  broadcasts the packets it doesn't have yet as `missed_packets` (`catchUp` in
+  `packetWorker.js`). The page adds them to what it shows: the packets it has
+  collected (up to `MAX_PACKETS`), the tracks, and so the NetID and Device
+  filters all stay. The backfill is a gateway's last 200 packets (under 4
+  minutes on the busiest one, 2026-12), so a pause longer than that leaves a gap
+  in the chart. One stream left open keeps the hub Durable Object awake, which
+  is about 11,000 GB-s a day.
 - `packetWorker.js` — the Web Worker that owns the **entire ingest pipeline** off
   the main thread: the SSE/WebSocket EventSource, one `segmentation.js` segmenter
   per subscribed mac, and the IDB cache. A backgrounded tab still absorbs SSE
-  until the pause above, segmentation never jams the UI, and reload hydrates from IDB before the network
-  fetch lands. Handles its own reconnect (EventSource gives up after a non-2xx;
+  until the pause above, segmentation never jams the UI, and reload hydrates
+  from IDB before the network fetch lands. While `catchUp` fetches, live packets
+  for that mac are held back and go out after the missed ones, because the
+  segmenter needs each device's packets in order. Handles its own reconnect (EventSource gives up after a non-2xx;
   mobile tab suspension can silently stall it — `reconnectSse` rebuilds; a
   `STALE_RECONNECT_MS=15000` watchdog covers stuck states).
 - `packetCache.js` — IndexedDB cache (one record per mac, ≤500 packets), run

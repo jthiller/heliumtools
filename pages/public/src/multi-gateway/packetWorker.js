@@ -10,6 +10,18 @@ import { hydrateCache, writePackets, readPackets } from "./packetCache.js";
 
 const segmenters = new Map();      // mac -> segmenter state, only for subscribed macs
 const subscribedMacs = new Set();  // chart-active macs we ingest into
+// mac -> timestamp of the newest packet the page has been given. The catch-up
+// after a pause adds only what is newer.
+const newestTs = new Map();
+// mac -> live packets held back while the packets missed during a pause are
+// fetched, so the page gets those before the ones that follow them.
+const held = new Map();
+// macs whose first load has finished. Only these are caught up after a pause:
+// a load still under way brings the missed packets itself.
+const loaded = new Set();
+// Set when the page closes the stream. The next stream then starts by catching
+// up the macs that are still open.
+let catchUpOnOpen = false;
 let eventSource = null;
 let sseStatus = "disconnected";
 
@@ -37,6 +49,27 @@ function getOrCreateSegmenter(mac) {
     segmenters.set(mac, seg);
   }
   return seg;
+}
+
+function noteNewest(mac, packets) {
+  let newest = newestTs.get(mac) ?? -Infinity;
+  for (const p of packets) if (p.timestamp > newest) newest = p.timestamp;
+  newestTs.set(mac, newest);
+}
+
+// Tells a held live packet from its own copy in a batch. Joins and downlinks
+// have no dev_addr or fcnt, and the segmenter doesn't dedupe them.
+function packetKey(p) {
+  return `${p.frame_type ?? ""}:${p.dev_addr ?? ""}:${p.fcnt ?? ""}:${p.timestamp}:${p.frequency ?? ""}`;
+}
+
+// Segment one live packet. Returns it tagged, or null for a duplicate.
+function ingestLive(mac, metadata) {
+  const packet = { ...metadata, _new: true };
+  const result = ingest(getOrCreateSegmenter(mac), packet);
+  if (result.duplicate) return null;
+  packet._trackId = result.trackId;
+  return packet;
 }
 
 function broadcast(event) {
@@ -77,11 +110,14 @@ function handleSseMessage(data) {
     case "downlink": {
       broadcast({ type: data.type === "uplink" ? "sse_uplink" : "sse_downlink", mac: data.mac });
       if (!subscribedMacs.has(data.mac) || !data.metadata) return;
-      const seg = getOrCreateSegmenter(data.mac);
-      const packet = { ...data.metadata, _new: true };
-      const result = ingest(seg, packet);
-      if (result.duplicate) return;
-      packet._trackId = result.trackId;
+      const waiting = held.get(data.mac);
+      if (waiting) {
+        waiting.push(data.metadata);
+        return;
+      }
+      const packet = ingestLive(data.mac, data.metadata);
+      if (!packet) return;
+      noteNewest(data.mac, [packet]);
       broadcast({
         type: "subscribed_packet",
         mac: data.mac,
@@ -122,6 +158,11 @@ function armStaleTimer() {
 
 function ensureSse() {
   if (eventSource) return;
+  if (catchUpOnOpen) {
+    catchUpOnOpen = false;
+    // Before the socket exists, so no live packet can get ahead of the hold.
+    for (const mac of loaded) catchUp(mac);
+  }
   setSseStatus("connecting");
   armStaleTimer();
   const es = createEventSource();
@@ -176,6 +217,7 @@ function closeSse() {
 // for the current eventSource.
 function disconnectSse() {
   closeSse();
+  catchUpOnOpen = true;
   setSseStatus("disconnected");
 }
 
@@ -189,6 +231,9 @@ async function subscribePackets(mac) {
   let own = createSegmenter();
   segmenters.set(mac, own);
   subscribedMacs.add(mac);
+  newestTs.delete(mac);
+  held.delete(mac);
+  loaded.delete(mac);
   const stale = () => segmenters.get(mac) !== own;
 
   // Hydrate from IDB cache first so the chart can show something instant
@@ -213,6 +258,7 @@ async function subscribePackets(mac) {
     // are no longer shown.
     own = createSegmenter();
     segmenters.set(mac, own);
+    loaded.add(mac);
     return { packets: [], tracks: [] };
   }
   if (stale()) return { packets: [], tracks: [] };
@@ -223,37 +269,63 @@ async function subscribePackets(mac) {
   segmenters.set(mac, own);
   const tagged = packets.map((p) => ({ ...p, _new: false }));
   const kept = ingestBatch(own, tagged);
+  // The page replaces what it shows with this batch, live packets from the
+  // fetch window included, so start over from it.
+  newestTs.delete(mac);
+  noteNewest(mac, kept);
+  loaded.add(mac);
   writePackets(mac, kept).catch(() => {});
   return { packets: kept, tracks: summariesFor(mac) };
 }
 
-// Load what an open gateway missed while the stream was paused. Unlike a new
-// subscribe this replaces nothing until the batch is there: when the fetch
-// fails, the page keeps what it shows and live packets keep joining the same
-// tracks. Resolves null then, and when the mac was closed or reopened meanwhile.
-async function refreshPackets(mac) {
-  const before = segmenters.get(mac);
-  if (!before) return null;
-  let packets;
+// Load what an open gateway missed while the stream was closed, and hand it to
+// the page as one `missed_packets` broadcast. Nothing is replaced: the page
+// keeps the packets it has collected, the segmenter keeps its tracks (so a
+// Device filter still names the same device), and only packets newer than the
+// newest one already given go out. The backfill is the gateway's last 200
+// packets, so after a long pause, or a shorter one on a busy gateway, a gap
+// stays between the two.
+//
+// Live packets that arrive during the fetch are held back and follow the batch,
+// because the segmenter needs each device's packets in order. When the fetch
+// fails they are all that goes out. If the mac is closed or reopened meanwhile,
+// nothing goes out: its new load starts from scratch.
+async function catchUp(mac) {
+  const seg = segmenters.get(mac);
+  if (!seg || held.has(mac)) return;
+  const since = newestTs.get(mac) ?? -Infinity;
+  const waiting = [];
+  held.set(mac, waiting);
+  let batch = [];
   try {
-    packets = await fetchGatewayPackets(mac);
+    batch = await fetchGatewayPackets(mac);
   } catch {
-    return null;
+    // Keep what's there. The held packets below still go out.
   }
-  if (segmenters.get(mac) !== before) return null;
-  const own = createSegmenter();
-  // Go on counting: a Device filter set before the pause names a track id, and
-  // must not end up on another device's track.
-  own.nextId = before.nextId;
-  segmenters.set(mac, own);
-  const kept = ingestBatch(own, packets.map((p) => ({ ...p, _new: false })));
-  writePackets(mac, kept).catch(() => {});
-  return { packets: kept, tracks: summariesFor(mac) };
+  // A subscribe or unsubscribe drops `held`, and starts the mac over.
+  if (segmenters.get(mac) !== seg || held.get(mac) !== waiting) return;
+  held.delete(mac);
+
+  const missed = batch.filter((p) => p.timestamp > since).map((p) => ({ ...p, _new: false }));
+  const added = ingestBatch(seg, missed);
+  const inBatch = new Set(missed.map(packetKey));
+  for (const metadata of waiting) {
+    if (inBatch.has(packetKey(metadata))) continue;
+    const packet = ingestLive(mac, metadata);
+    if (packet) added.push(packet);
+  }
+  if (added.length === 0) return;
+  noteNewest(mac, added);
+  broadcast({ type: "missed_packets", mac, packets: added, tracks: summariesFor(mac) });
+  writePackets(mac, added).catch(() => {});
 }
 
 function unsubscribePackets(mac) {
   subscribedMacs.delete(mac);
   segmenters.delete(mac);
+  newestTs.delete(mac);
+  held.delete(mac);
+  loaded.delete(mac);
 }
 
 self.onmessage = async (e) => {
@@ -273,14 +345,6 @@ self.onmessage = async (e) => {
       });
       break;
     }
-    case "refresh_packets":
-      self.postMessage({
-        type: "refresh_packets_done",
-        requestId: msg.requestId,
-        mac: msg.mac,
-        batch: await refreshPackets(msg.mac),
-      });
-      break;
     case "unsubscribe_packets":
       unsubscribePackets(msg.mac);
       self.postMessage({ type: "unsubscribe_packets_done", requestId: msg.requestId, mac: msg.mac });

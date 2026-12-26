@@ -56,7 +56,6 @@ import {
   disconnectSse,
   onWorkerEvent,
   reconnectSse,
-  refreshPackets,
   subscribePackets,
   unsubscribePackets,
 } from "./packetWorkerClient.js";
@@ -177,25 +176,21 @@ function useMultiGateway() {
     }),
   );
 
-  // Goes up each time the stream comes back after a pause, so an open
-  // inspector loads the packets it missed.
-  const [resumes, setResumes] = useState(0);
-
   // Initial REST load + refresh on visibility return. The worker's SSE keeps
   // gateway state live for a while when the tab is backgrounded, then it is
   // closed (hiddenPause.js), because every open stream keeps the hub Durable
   // Object awake. Mobile browsers also occasionally suspend the worker
   // mid-stream, and the resumed EventSource is dead without firing an error. So
   // visibility return always refreshes the gateway list via REST and has the
-  // worker rebuild its SSE connection from scratch.
+  // worker rebuild its SSE connection from scratch. After a pause the worker
+  // also loads what an open inspector missed (`missed_packets`).
   useEffect(() => {
     list.refresh();
     const stop = pauseWhileHidden({
       onPause: disconnectSse,
-      onVisible: (wasPaused) => {
+      onVisible: () => {
         list.refresh();
         reconnectSse();
-        if (wasPaused) setResumes((n) => n + 1);
       },
     });
     return () => {
@@ -313,7 +308,7 @@ function useMultiGateway() {
     };
   }, [gateways]);
 
-  return { gateways, gatewaysRef, summary, sseStatus, gatewaysLoaded, resumes };
+  return { gateways, gatewaysRef, summary, sseStatus, gatewaysLoaded };
 }
 
 // ---------------------------------------------------------------------------
@@ -714,7 +709,7 @@ function OuiCell({ devAddr, ouiLookup }) {
 // the Web Worker — see packetWorkerClient.
 // (Kept in this file to avoid exporting GatewayDetail's helper constellation —
 // FRAME_TYPES, FrameTypeBadge, NetIdCell, OuiCell, LiveTime, gatewayName.)
-function GatewayInspector({ mac, publicKey, region, ouiLookup, resumes, onClose }) {
+function GatewayInspector({ mac, publicKey, region, ouiLookup, onClose }) {
   const idRef = useRef(0);
   const [packets, setPackets] = useState([]);
   const [tracks, setTracks] = useState([]);
@@ -733,6 +728,7 @@ function GatewayInspector({ mac, publicKey, region, ouiLookup, resumes, onClose 
   //   - replays an IDB snapshot (`cached_packets`) so the chart paints fast
   //   - resolves the subscribe promise with the authoritative network batch
   //   - streams live SSE-delivered packets as `subscribed_packet` broadcasts
+  //   - after a pause, sends what was missed as one `missed_packets` broadcast
   // We attach the per-session `_id` here on the main thread so React keys
   // stay stable (the worker has no notion of session id).
   useEffect(() => {
@@ -771,6 +767,15 @@ function GatewayInspector({ mac, publicKey, region, ouiLookup, resumes, onClose 
           return next.length > MAX_PACKETS ? next.slice(-MAX_PACKETS) : next;
         });
         applyTracks(event.tracks);
+      } else if (event.type === "missed_packets") {
+        // The stream came back after a pause. These are added to what's shown,
+        // so the history collected so far, the filters and the tracks stay.
+        const added = tagPackets(event.packets);
+        setPackets((prev) => {
+          const next = [...prev, ...added];
+          return next.length > MAX_PACKETS ? next.slice(-MAX_PACKETS) : next;
+        });
+        applyTracks(event.tracks);
       }
     });
 
@@ -790,30 +795,6 @@ function GatewayInspector({ mac, publicKey, region, ouiLookup, resumes, onClose 
       unsubscribePackets(mac);
     };
   }, [mac]);
-
-  // The stream came back after a pause: packets sent meanwhile only come with a
-  // new batch. What's shown stays until that is there, and for good if it
-  // doesn't come. A first load still under way brings them itself.
-  const handledResumes = useRef(resumes);
-  useEffect(() => {
-    if (handledResumes.current === resumes) return;
-    handledResumes.current = resumes;
-    if (loading) return;
-    let cancelled = false;
-    refreshPackets(mac).then(({ batch }) => {
-      if (cancelled || !batch) return;
-      setPackets(batch.packets.map((p) => ({ ...p, _id: ++idRef.current })));
-      setTracks(batch.tracks);
-      // Same gateway, so every NetID keeps the colour it has.
-      setNetIdFamilies((prev) => {
-        const map = assignNetIdFamilies(prev.map, batch.tracks);
-        return map === prev.map ? prev : { mac, map };
-      });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [mac, resumes]);
 
   // Hover state shared across chart, table, and (future) events bar so they
   // all light up together. `source` lets each surface decide what to render
@@ -2175,7 +2156,7 @@ function OnboardModal({ gateway, onClose, initialStep = "issue" }) {
 // ---------------------------------------------------------------------------
 
 export default function MultiGateway() {
-  const { gateways, gatewaysRef, summary, sseStatus, gatewaysLoaded, resumes } = useMultiGateway();
+  const { gateways, gatewaysRef, summary, sseStatus, gatewaysLoaded } = useMultiGateway();
   const [searchParams, setSearchParams] = useSearchParams();
   const [selectedMac, setSelectedMac] = useState(
     () => searchParams.get("mac") || null,
@@ -2333,7 +2314,6 @@ export default function MultiGateway() {
               publicKey={gateways.find((g) => g.mac === selectedMac)?.public_key}
               region={gateways.find((g) => g.mac === selectedMac)?.region}
               ouiLookup={ouiLookup}
-              resumes={resumes}
               onClose={() => selectMac(null)}
             />
           </div>

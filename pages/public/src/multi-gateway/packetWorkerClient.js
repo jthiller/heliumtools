@@ -68,7 +68,9 @@ export function reconnectSse() {
 
 // Close the stream and leave it closed until the next connect or reconnect.
 // Every open stream keeps the MultiGatewayHub Durable Object awake, and this
-// worker outlives the page's component, so nothing else closes it.
+// worker outlives the page's component, so nothing else closes it. When the
+// stream is opened again, the worker broadcasts `missed_packets` for each mac
+// that is still open.
 export function disconnectSse() {
   // Not ensureWorker(): with no worker there is no stream to close.
   worker?.postMessage({ type: "disconnect_sse" });
@@ -81,12 +83,6 @@ export function disconnectSse() {
 // if the IDB cache has a stale snapshot we can paint immediately.
 export function subscribePackets(mac) {
   return call({ type: "subscribe_packets", mac });
-}
-
-// Fetch an open mac's packets again after a pause. `batch` is null when there
-// is nothing to show instead of what's there (the fetch failed, for one).
-export function refreshPackets(mac) {
-  return call({ type: "refresh_packets", mac });
 }
 
 export function unsubscribePackets(mac) {
