@@ -228,7 +228,8 @@ await run(
       await click('Zoom out');
       await sleep(SETTLE);
       await moved(page, 'after the wheel, - counts from there', wheeled, -1);
-      await wheelDuringEase(page, box, click);
+      await notchBehindFrame(page, box, click);
+      await notchDuringEase(page, box, click);
       await deadDoubleClick(page, box, click);
 
       // The page's own move does too.
@@ -316,24 +317,100 @@ await run(
     }
 
     // A wheel notch right behind a frame of a button's ease, with React still to
-    // render the frame: deck.gl has cleared the wheel's flags by the time it does.
-    // The frame is handed to the page here, because a real one is there to be
-    // caught only some of the time.
-    async function wheelDuringEase(page, box, click) {
+    // render the frame: deck.gl has cleared the wheel's flags by the time it does, so
+    // a hook that reads them late takes the notch for a frame and keeps the buttons'
+    // goal. Nothing here waits for that order to come up by itself. A tap on what
+    // deck.gl reports to the page sends the notch behind a real frame, then holds the
+    // ease's later frames back until the page has drawn the notch: one that got in
+    // first would overwrite it, and there would be no notch left to count from.
+    async function notchBehindFrame(page, box, click) {
       await setView(page, AWAY);
-      const [x, y] = [box.x + box.width * 0.75, box.y + box.height * 0.4];
+      await page.evaluate(([clientX, clientY, from, settle]) => {
+        const { deck } = window.__map;
+        const { props } = deck();
+        const seen = { frame: null, notch: null, held: 0, released: false };
+        let real = props.onViewStateChange;
+        let state = 'armed';
+        const isFrame = ({ viewState, interactionState }) => Boolean(interactionState?.inTransition) && viewState.transitionDuration === undefined;
+        const drawn = () => ['longitude', 'latitude', 'zoom'].every((k) => Math.abs(props.viewState[k] - seen.notch[k]) < 1e-9);
+        const notch = () => {
+          state = 'notch';
+          document.getElementById('deckgl-overlay').dispatchEvent(new WheelEvent('wheel', { deltaY: -240, clientX, clientY, bubbles: true, cancelable: true }));
+          state = 'holding';
+        };
+        window.__notch = new Promise((resolve) => {
+          const finish = () => {
+            clearInterval(poll);
+            Object.defineProperty(props, 'onViewStateChange', { configurable: true, enumerable: true, writable: true, value: real });
+            resolve(seen);
+          };
+          const cap = setTimeout(finish, 3000);
+          const release = () => {
+            if (state !== 'holding' || !seen.notch || !drawn()) return;
+            state = 'released';
+            seen.released = true;
+            clearTimeout(cap);
+            clearInterval(poll);
+            setTimeout(finish, settle);
+          };
+          // Looked for by the clock as well as at each report: a notch the page has
+          // drawn ends the ease, and deck.gl then has nothing more to report.
+          const poll = setInterval(release, 10);
+          const tap = (change) => {
+            const { longitude, latitude, zoom } = change.viewState;
+            release();
+            if (state === 'holding' && isFrame(change)) {
+              seen.held++;
+              return undefined;
+            }
+            if (state === 'notch' && !isFrame(change)) seen.notch = { longitude, latitude, zoom };
+            // Not the ease's first report, still at its start: deck.gl makes that one
+            // inside React's render, which leaves nothing pending behind it.
+            if (state === 'armed' && isFrame(change) && zoom > from + 1e-6) {
+              seen.frame = zoom;
+              state = 'sending';
+              queueMicrotask(notch); // after deck.gl's animation frame, before React's task
+            }
+            return real(change);
+          };
+          // An accessor, because every render of the page assigns this prop again.
+          Object.defineProperty(props, 'onViewStateChange', { configurable: true, enumerable: true, get: () => tap, set: (next) => { real = next; } });
+        });
+      }, [box.x + box.width * 0.75, box.y + box.height * 0.4, AWAY.zoom, SETTLE]);
       await click('Zoom in');
-      await page.evaluate(([clientX, clientY]) => {
-        const { deck, camera } = window.__map;
-        deck().props.onViewStateChange({ viewState: camera(), interactionState: { inTransition: true }, viewId: 'default-view' });
-        document.getElementById('deckgl-overlay').dispatchEvent(new WheelEvent('wheel', { deltaY: -240, clientX, clientY, bubbles: true, cancelable: true }));
-      }, [x, y]);
-      await sleep(SETTLE);
+      const { frame, notch, held, released } = await page.evaluate(() => window.__notch);
+      check("a wheel notch lands right behind a frame of a button's ease", Boolean(notch) && frame > AWAY.zoom && frame < AWAY.zoom + 1, `frame at zoom ${frame?.toFixed(3)}, notch ${notch ? show(notch) : 'not reported'}`);
       const left = await camera(page);
-      check("a wheel notch during a button's ease moves the map off its center", !near(left.longitude, AWAY.longitude, 0.01), show(left));
+      check('it stands once the page has drawn it', released && ['longitude', 'latitude', 'zoom'].every((k) => near(left[k], notch[k], 1e-6)), `${show(left)}; ${held} later ${held === 1 ? 'frame' : 'frames'} held back${released ? '' : ', never drawn'}`);
       await click('Zoom in');
       await sleep(SETTLE);
       await moved(page, 'and + counts from there, not from where the button was going', left, 1);
+    }
+
+    // The same with nothing held back. The ease's next frame usually overwrites the
+    // notch before React has rendered it, and the ease runs to its end. The map did
+    // that before it had these buttons, and either end is a pass: what matters is that
+    // the next click counts from where the map came to rest.
+    async function notchDuringEase(page, box, click) {
+      await setView(page, AWAY);
+      await page.mouse.move(box.x + box.width * 0.75, box.y + box.height * 0.4);
+      await button(page, 'Zoom in').focus();
+      await page.keyboard.press('Enter'); // so the pointer stays over the map
+      await page.mouse.wheel(0, -240);
+      await sleep(SETTLE);
+      let left = await camera(page);
+      let still = false;
+      for (let i = 0; i < 20 && !still; i++) {
+        await sleep(150);
+        const now = await camera(page);
+        still = ['longitude', 'latitude', 'zoom'].every((k) => near(now[k], left[k], 1e-9));
+        left = now;
+      }
+      const kept = !near(left.longitude, AWAY.longitude, 1e-6) || !near(left.latitude, AWAY.latitude, 1e-6);
+      check("a real wheel notch during a button's ease leaves the map at rest", still, `${show(left)}: the notch was ${kept ? 'kept' : 'dropped for the ease'}`);
+      await click('Zoom in');
+      await sleep(SETTLE);
+      await moved(page, 'and + counts from where it rests', left, 1);
     }
 
     // A double-click that can zoom no closer starts no transition, and deck.gl then
