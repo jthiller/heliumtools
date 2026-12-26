@@ -48,24 +48,66 @@ async function checkRateLimits(env, entityKey) {
 }
 
 /**
- * Record a successful claim in rate-limit KV.
- * Stores the claim results so they can be shown when the hotspot is looked up.
+ * Record a successful claim in rate-limit KV: start the per-Hotspot cooldown
+ * and count it toward the global daily limit. Returns the record (when the
+ * claim was made, when the write finished, how many results it holds), or
+ * null when the cooldown couldn't be written. Never throws: by now a
+ * transaction is on chain, and a KV failure must neither stop the remaining
+ * tokens nor turn the claim into an error response.
  */
 async function recordClaim(env, entityKey, claims) {
-  const ttl = MAX_CLAIMS_PER_HOTSPOT_HOURS * 3600;
-  const hotspotKey = `claim:hotspot:${entityKey}`;
-  await env.KV.put(
-    hotspotKey,
-    JSON.stringify({ claimedAt: new Date().toISOString(), claims }),
-    { expirationTtl: ttl }
-  );
+  const claimedAt = new Date().toISOString();
+  try {
+    await storeClaimResults(env, entityKey, claimedAt, claims);
+  } catch (err) {
+    console.error("Claim cooldown write failed:", err.message);
+    return null;
+  }
 
   // Global daily: increment counter, expires at end of day
-  const dailyKey = `claims:daily:${todayUTC()}`;
-  const currentCount = parseInt((await env.KV.get(dailyKey)) || "0", 10);
-  await env.KV.put(dailyKey, String(currentCount + 1), {
-    expirationTtl: 86400,
-  });
+  try {
+    const dailyKey = `claims:daily:${todayUTC()}`;
+    const currentCount = parseInt((await env.KV.get(dailyKey)) || "0", 10);
+    await env.KV.put(dailyKey, String(currentCount + 1), {
+      expirationTtl: 86400,
+    });
+  } catch (err) {
+    console.error("Daily claim count write failed:", err.message);
+  }
+  return { claimedAt, at: Date.now(), count: claims.length };
+}
+
+/**
+ * The per-Hotspot cooldown entry. Stores the claim results so they can be
+ * shown when the Hotspot is looked up.
+ */
+function storeClaimResults(env, entityKey, claimedAt, claims) {
+  return env.KV.put(
+    `claim:hotspot:${entityKey}`,
+    JSON.stringify({ claimedAt, claims }),
+    { expirationTtl: MAX_CLAIMS_PER_HOTSPOT_HOURS * 3600 }
+  );
+}
+
+// Workers KV refuses a second write to one key within a second ("KV PUT
+// failed: 429 Too Many Requests").
+const KV_SAME_KEY_WRITE_GAP_MS = 1000;
+
+/**
+ * Replace the results recorded with the first broadcast by the full list,
+ * once later tokens added to it. Best effort: the cooldown and the daily
+ * count are already in place, so a failure here is logged and never turns a
+ * sent claim into an error response. The write waits out the rest of KV's
+ * same-key gap since the record.
+ */
+async function refreshClaimResults(env, entityKey, claims, recorded) {
+  try {
+    const wait = recorded.at + KV_SAME_KEY_WRITE_GAP_MS - Date.now();
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    await storeClaimResults(env, entityKey, recorded.claimedAt, claims);
+  } catch (err) {
+    console.error("Claim results refresh failed:", err.message);
+  }
 }
 
 /**
@@ -75,7 +117,7 @@ async function recordClaim(env, entityKey, claims) {
  * Claims pending rewards for a hotspot. Builds, signs, and broadcasts
  * claim transactions funded by the treasury wallet.
  */
-export async function handleClaim(request, env) {
+export async function handleClaim(request, env, ctx) {
   // IP-based rate limit
   const ipRateLimitError = await checkIpRateLimit(env, request, {
     prefix: "rl:claim",
@@ -112,6 +154,17 @@ export async function handleClaim(request, env) {
     );
   }
 
+  // Broadcasting runs under waitUntil. When the client disconnects (a closed
+  // tab, an aborted request), Cloudflare may cancel a request's remaining
+  // work, which could stop the loop between tokens; waitUntil keeps it going
+  // (up to 30 s after a disconnect) while the response still waits for it.
+  const claimed = claimHotspot(env, entityKey);
+  ctx?.waitUntil(claimed);
+  return claimed;
+}
+
+/** Resolve the Hotspot, claim each token, record the claim, respond. Never rejects. */
+async function claimHotspot(env, entityKey) {
   try {
     // Resolve hotspot
     const hotspot = await resolveEntityKey(env, entityKey);
@@ -146,8 +199,12 @@ export async function handleClaim(request, env) {
     const initKey = `claims:inits:${todayUTC()}`;
     let initsToday = parseInt((await env.KV.get(initKey)) || "0", 10);
 
-    // Claim each token
+    // Claim each token. The claim is recorded as soon as the first token is
+    // broadcast, not after the loop, so a request cut off between tokens
+    // still leaves the cooldown and the daily count. If that write fails, the
+    // next broadcast (or the end of the loop) tries again.
     const claims = [];
+    let recorded = null;
     for (const [tokenKey, rewardData] of claimableTokens) {
       try {
         // If recipient needs init, check daily limit
@@ -188,6 +245,7 @@ export async function handleClaim(request, env) {
           txSignature: result.txSignature,
           explorerUrl: `https://solscan.io/tx/${result.txSignature}`,
         });
+        recorded ??= await recordClaim(env, entityKey, claims);
       } catch (err) {
         console.error(`Claim failed for ${tokenKey}:`, err.message, err.stack);
         claims.push({
@@ -197,10 +255,12 @@ export async function handleClaim(request, env) {
       }
     }
 
-    // Record the claim for rate limiting (even partial success)
+    // Retry a record that failed, or store the results later tokens added.
     const anySuccess = claims.some((c) => c.txSignature);
-    if (anySuccess) {
+    if (anySuccess && !recorded) {
       await recordClaim(env, entityKey, claims);
+    } else if (recorded && claims.length > recorded.count) {
+      await refreshClaimResults(env, entityKey, claims, recorded);
     }
 
     console.log(JSON.stringify({
