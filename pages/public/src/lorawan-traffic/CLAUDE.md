@@ -18,9 +18,9 @@ Most people don't know what an OUI is, so the page leads with **operator** and n
 
 - `LorawanTrafficMap.jsx`: the page. State (time range, packet range, operators shown, clicked spot), the scene and dot sizes it hands the map, click handling, URL sync, the desktop sidebar and the phone sheet.
 - `MapCanvas.jsx`: the map itself (basemap, the dot layer, the selection ring, the hover tooltip, the zoom buttons). It owns the camera and the hover, and exposes `fitBounds` through its ref. See "Rendering cost" below before changing it.
-- `panels.jsx`: presentational pieces. `FiltersPanel` (the title, and under it the time range, the packet range as a two-handle log slider with exact bounds, and the shown totals; it folds to a two-line summary), `OperatorPicker`, `AboutData`, `LocationCard` / `LocationRows`, `MapTooltip`, `ZoomControl`.
+- `panels.jsx`: presentational pieces. `FiltersPanel` (the title, and under it the time range, the packet range as a two-handle log slider with exact bounds, and the shown totals; it folds to a two-line summary), `OperatorPicker`, `AboutData`, `LocationCard` / `LocationRows`, `MapTooltip`.
 - `useTraffic.js`: loads everything (below) and exposes `{ status, index, rows, layers, loaded, total, hotspotIds, failed, namesLoaded, reload }`.
-- `data.js`: the pure view model, with no DOM, fetch, React or map library, so it runs under `npm test`: operator rows and palette, range math, dot radius, shown counts, the drawn scene and its dot sizes, hover and click hit-testing, the zoom buttons' step, URL state, date formatting.
+- `data.js`: the pure view model, with no DOM, fetch, React or map library, so it runs under `npm test`: operator rows and palette, range math, dot radius, shown counts, the drawn scene and its dot sizes, hover and click hit-testing, URL state, date formatting.
 - `webmcpTools.js`: the page's agent tools.
 - `lorawan-traffic.css`: only the two-handle slider (thumb pseudo-elements can't be styled from Tailwind classes).
 - `../lib/iotStatusApi.js`: the api-iot client. This page's reads are `fetchNetworkTraffic`, `fetchOuiTraffic`, `ouiTrafficUrl`, `normalizeTrafficPoints` at the end of the file.
@@ -63,11 +63,11 @@ Semantics, which the notes and tool descriptions must keep saying:
 
 ### Zoom buttons
 
-- They are the page's own (`ZoomControl`), not MapLibre's `NavigationControl`. deck.gl owns the camera and its canvas container lies over MapLibre's controls, so that control never got a click, and would have moved only the basemap if it had. Don't put it back.
-- A click is one level about the map's center over 200 ms, or at once under reduced motion. `zoomBy` in `MapCanvas.jsx` remembers the camera it is heading for (`zoomGoal`), so quick clicks add up instead of each starting from a half-finished frame. Any other move (a drag, the wheel, a pinch, a key, "Fit map") forgets it, so the next click starts from where the map is.
-- `zoomCamera` in `data.js` stops at the ends deck.gl's controller gives every gesture (zoom 20; the world filling the map's height), and moves the center off a pole when zooming out. A camera past those edges would part the dots from the basemap.
-- A click counts as the user's own move (`onUserMove`), so the framing on load doesn't override it.
-- `/hotspot-manufacturers` carries the same small control (`zoomBy` in its `MapCanvas.jsx`, `ZoomControl` in its `panels.jsx`), with that page's own camera limits. The two are copies for now; hoist them to a shared place when a third map needs one. As of December 2026 three do: `NavigationControl` is dead for the same reason in Hotspot Map, the Wallet Dashboard's fleet map and Multi-Gateway's map window.
+- They are the shared `components/MapZoomControl.jsx`, not MapLibre's `NavigationControl`. deck.gl owns the camera and its canvas container lies over MapLibre's controls, so that control never got a click, and would have moved only the basemap if it had. Don't put it back.
+- A click is one level about the map's center over 200 ms, or at once under reduced motion. The camera comes from the shared `lib/useMapCamera.js`, which remembers where the buttons are taking the map, so quick clicks add up instead of each starting from a half-finished frame. Any other move (a drag, the wheel, a pinch, a key, "Fit map") forgets it, so the next click starts from where the map is.
+- `zoomCamera` in `lib/mapZoom.js` stops at the ends deck.gl's controller gives every gesture (zoom 20; the world filling the map's height), and moves the center off a pole when zooming out. A camera past those edges would part the dots from the basemap.
+- A click counts as the user's own move (`handleZoom` in `MapCanvas.jsx` calls `onUserMove`), so the framing on load doesn't override it.
+- `/hotspot-manufacturers` uses the same buttons with a camera of its own, because every camera there goes through its `fitCamera`. Hotspot Map, the Wallet Dashboard's fleet map and Multi-Gateway's map window use both shared pieces, as this page does (`scripts/tool-previews/check-map-zoom.mjs` checks those three).
 
 ### Rendering cost
 

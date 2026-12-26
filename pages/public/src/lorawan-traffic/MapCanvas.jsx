@@ -7,9 +7,10 @@ import { DeckGL } from "@deck.gl/react";
 import { WebMercatorViewport } from "@deck.gl/core";
 import { ScatterplotLayer } from "@deck.gl/layers";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { prefersReducedMotion } from "../lib/useReducedMotion.js";
-import { PROP, topDotAt, zoomCamera } from "./data.js";
-import { MapTooltip, ZoomControl } from "./panels.jsx";
+import MapZoomControl from "../components/MapZoomControl.jsx";
+import useMapCamera from "../lib/useMapCamera.js";
+import { PROP, topDotAt } from "./data.js";
+import { MapTooltip } from "./panels.jsx";
 
 const BASEMAP_LIGHT = "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json";
 const BASEMAP_DARK = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json";
@@ -58,7 +59,7 @@ const HoverTip = forwardRef(function HoverTip({ win }, ref) {
  * `fitBounds([west, south, east, north])`.
  */
 const MapCanvas = forwardRef(function MapCanvas({ scene, sizes, ring, win, isDark, isMobile, boxRef, onPick, onUserMove }, ref) {
-  const [viewState, setViewState] = useState(INITIAL_VIEW);
+  const { viewState, setViewState, onViewStateChange, zoomBy } = useMapCamera(INITIAL_VIEW, { heightOf: () => boxRef.current?.clientHeight });
   const tip = useRef(null);
   const pointer = useRef(null); // where the pointer last was over the map: { x, y }
   const overDot = useRef(false);
@@ -67,16 +68,13 @@ const MapCanvas = forwardRef(function MapCanvas({ scene, sizes, ring, win, isDar
   live.current = { scene, sizes, viewState, isMobile };
 
   // ---- camera ----
-  const zoomGoal = useRef(null); // the camera the zoom buttons are taking the map to, until something else moves it
   const handleViewStateChange = useCallback(
-    ({ viewState: next, interactionState }) => {
-      const byUser = interactionState?.isDragging || interactionState?.isZooming || interactionState?.isPanning;
-      if (byUser) onUserMove();
-      // Only the frames of a transition on its way to the goal leave it standing.
-      if (byUser || !interactionState?.inTransition) zoomGoal.current = null;
-      setViewState(next);
+    (change) => {
+      const i = change.interactionState;
+      if (i?.isDragging || i?.isZooming || i?.isPanning) onUserMove();
+      onViewStateChange(change);
     },
-    [onUserMove],
+    [onUserMove, onViewStateChange],
   );
 
   useImperativeHandle(
@@ -97,7 +95,6 @@ const MapCanvas = forwardRef(function MapCanvas({ scene, sizes, ring, win, isDar
           // A box smaller than the padding: centre without it.
           target = { longitude: (w + e) / 2, latitude: (s + n) / 2, zoom: 2 };
         }
-        zoomGoal.current = null;
         setViewState((prev) => ({
           ...prev,
           longitude: target.longitude,
@@ -107,21 +104,14 @@ const MapCanvas = forwardRef(function MapCanvas({ scene, sizes, ring, win, isDar
         }));
       },
     }),
-    [boxRef],
+    [boxRef, setViewState],
   );
 
-  // Quick clicks add up: each counts from where the last one is taking the map,
-  // not from the frame its transition happens to be on.
-  const zoomBy = useCallback(
-    (delta) => {
-      const { longitude, latitude, zoom, pitch, bearing } = live.current.viewState;
-      const goal = zoomCamera(zoomGoal.current ?? { longitude, latitude, zoom }, delta, boxRef.current?.clientHeight || 1);
-      zoomGoal.current = goal;
-      onUserMove();
-      setViewState({ ...goal, pitch, bearing, transitionDuration: prefersReducedMotion() ? 0 : 200 });
-    },
-    [boxRef, onUserMove],
-  );
+  // A button is the user's move too: the framing on load must not override it.
+  const handleZoom = (delta) => {
+    onUserMove();
+    zoomBy(delta);
+  };
 
   // ---- hover ----
   // The page's own hit test over the scene's arrays (data.js topDotAt), not a
@@ -236,7 +226,14 @@ const MapCanvas = forwardRef(function MapCanvas({ scene, sizes, ring, win, isDar
         <MapGL mapStyle={isDark ? BASEMAP_DARK : BASEMAP_LIGHT} />
       </DeckGL>
       {!isMobile && <HoverTip ref={tip} win={win} />}
-      <ZoomControl onZoomIn={() => zoomBy(1)} onZoomOut={() => zoomBy(-1)} isMobile={isMobile} />
+      {/* In the strip a clicked spot's card leaves free; at a phone's top left, clear of the sheet. */}
+      <MapZoomControl
+        onZoomIn={() => handleZoom(1)}
+        onZoomOut={() => handleZoom(-1)}
+        layout={isMobile ? "column" : "row"}
+        touch={isMobile}
+        className={isMobile ? "left-2.5 top-2.5" : "bottom-9 right-4"}
+      />
     </>
   );
 });

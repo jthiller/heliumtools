@@ -1,7 +1,7 @@
 import { throwIfAborted } from "../lib/abort.js";
 import { useState, useCallback, useRef, useMemo, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
-import MapGL, { NavigationControl } from "react-map-gl/maplibre";
+import MapGL from "react-map-gl/maplibre";
 import { DeckGL } from "@deck.gl/react";
 import { ScatterplotLayer, PolygonLayer } from "@deck.gl/layers";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -16,11 +16,13 @@ import {
   LinkIcon,
 } from "@heroicons/react/24/outline";
 import MiddleEllipsis from "react-middle-ellipsis";
+import MapZoomControl from "../components/MapZoomControl.jsx";
 import Tooltip from "../components/Tooltip.jsx";
 import { resolveLocations, fetchWalletHotspots, fetchOnboardDates } from "../lib/hotspotMapApi.js";
 import { h3ToLatLng } from "../lib/h3.js";
 import { encodeKeys, decodeKeys } from "../lib/urlCompression.js";
 import useDarkMode from "../lib/useDarkMode.js";
+import useMapCamera from "../lib/useMapCamera.js";
 import { useWebMcpTools } from "../webmcp/useWebMcpTools.js";
 import { makeHotspotMapTools } from "./webmcpTools.js";
 
@@ -621,7 +623,10 @@ export default function HotspotMap() {
   const hoverPosRef = useRef({ x: 0, y: 0 });
   const tooltipRef = useRef(null);
   const [networkFilter, setNetworkFilter] = useState("all");
-  const [viewState, setViewState] = useState(INITIAL_VIEW);
+  const mapBoxRef = useRef(null);
+  const { viewState, setViewState, onViewStateChange, zoomBy, resetNorth } = useMapCamera(INITIAL_VIEW, {
+    heightOf: () => mapBoxRef.current?.clientHeight,
+  });
   const [walletResults, setWalletResults] = useState(null);
   const [walletSelected, setWalletSelected] = useState(new Set());
   const [walletLabel, setWalletLabel] = useState("");
@@ -701,7 +706,7 @@ export default function HotspotMap() {
       const zoom = Math.max(1, Math.min(18, Math.log2(360 / (span * 1.5))));
       setViewState((prev) => ({ ...prev, latitude: centerLat, longitude: centerLng, zoom, transitionDuration: 1000 }));
     }
-  }, []);
+  }, [setViewState]);
 
   // Resolve entity keys → locations
   const resolveKeys = useCallback(
@@ -968,7 +973,7 @@ export default function HotspotMap() {
         transitionDuration: 800,
       }));
     }
-  }, []);
+  }, [setViewState]);
 
   const handleClear = useCallback(() => {
     setHotspots([]);
@@ -983,7 +988,7 @@ export default function HotspotMap() {
     setNetworkFilter("all");
     setViewState(INITIAL_VIEW);
     setMobileExpanded(false);
-  }, []);
+  }, [setViewState]);
 
   // Deck.gl layers
   const selectedEntityKeys = useMemo(
@@ -1149,20 +1154,28 @@ export default function HotspotMap() {
       </header>
 
       {/* Map + floating panels */}
-      <div className="flex-1 relative overflow-hidden">
+      <div ref={mapBoxRef} className="flex-1 relative overflow-hidden">
         {/* Map fills entire area */}
         <DeckGL
           viewState={viewState}
-          onViewStateChange={({ viewState: vs }) => setViewState(vs)}
+          onViewStateChange={onViewStateChange}
           layers={layers}
           onHover={onHover}
           controller={true}
           getCursor={({ isHovering }) => (isHovering ? "pointer" : "grab")}
         >
-          <MapGL mapStyle={mapStyle}>
-            <NavigationControl position={isMobile ? "top-left" : "top-right"} />
-          </MapGL>
+          <MapGL mapStyle={mapStyle} />
         </DeckGL>
+        {/* Across from the sidebar; on a phone at the top left, clear of the sheet. */}
+        <MapZoomControl
+          onZoomIn={() => zoomBy(1)}
+          onZoomOut={() => zoomBy(-1)}
+          onResetNorth={resetNorth}
+          bearing={viewState.bearing}
+          pitch={viewState.pitch}
+          touch={isMobile}
+          className={isMobile ? "left-2.5 top-2.5" : "right-2.5 top-2.5"}
+        />
 
         {/* Hover tooltip (desktop only — no hover on touch) */}
         {!isMobile && hoveredHotspot && (

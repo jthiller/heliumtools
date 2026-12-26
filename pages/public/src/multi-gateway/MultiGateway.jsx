@@ -6,6 +6,7 @@ import { VersionedTransaction } from "@solana/web3.js";
 import Header from "../components/Header.jsx";
 import StatusBanner from "../components/StatusBanner.jsx";
 import CopyButton from "../components/CopyButton.jsx";
+import MapZoomControl from "../components/MapZoomControl.jsx";
 import Tooltip from "../components/Tooltip.jsx";
 import DcMintModal from "../dc-mint/DcMintModal.jsx";
 import { DC_MINT as DC_MINT_KEY } from "../dc-mint/constants.js";
@@ -43,10 +44,12 @@ import {
   ArrowDownCircleIcon as ArrowDownCircleSolidIcon,
   ArrowUpCircleIcon as ArrowUpCircleSolidIcon,
 } from "@heroicons/react/24/solid";
-import MapGL, { NavigationControl, Source, Layer } from "react-map-gl/maplibre";
+import MapGL, { Source, Layer } from "react-map-gl/maplibre";
 import { DeckGL } from "@deck.gl/react";
 import { ScatterplotLayer } from "@deck.gl/layers";
 import useDarkMode from "../lib/useDarkMode.js";
+import useMapCamera from "../lib/useMapCamera.js";
+import useMediaQuery from "../lib/useMediaQuery.js";
 import {
   connectSse,
   onWorkerEvent,
@@ -1376,12 +1379,14 @@ const GatewayDetail = memo(function GatewayDetail({ ouiLookup, packets, loading,
 
 function GatewayMapModal({ gateways, onClose }) {
   const dark = useDarkMode();
+  const isMobile = useMediaQuery("(max-width: 767px)");
+  const mapBoxRef = useRef(null);
   const withCoords = useMemo(
     () => gateways.filter(hasValidLocation),
     [gateways],
   );
 
-  const [viewState, setViewState] = useState(() => {
+  const { viewState, setViewState, onViewStateChange, zoomBy, resetNorth } = useMapCamera(() => {
     if (withCoords.length > 0) {
       const avgLat =
         withCoords.reduce((s, g) => s + g.latitude, 0) / withCoords.length;
@@ -1390,7 +1395,7 @@ function GatewayMapModal({ gateways, onClose }) {
       return { latitude: avgLat, longitude: avgLng, zoom: 10 };
     }
     return { latitude: 39, longitude: -98, zoom: 3 };
-  });
+  }, { heightOf: () => mapBoxRef.current?.clientHeight });
 
   const flyTo = (lat, lng) =>
     setViewState((v) => ({ ...v, latitude: lat, longitude: lng, zoom: 14 }));
@@ -1425,26 +1430,34 @@ function GatewayMapModal({ gateways, onClose }) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="m-4 flex flex-1 overflow-hidden rounded-2xl bg-surface-raised shadow-lg lg:m-8">
+      {/* Map beside the list; over it where there is no room for both. */}
+      <div className="m-4 flex flex-1 flex-col overflow-hidden rounded-2xl bg-surface-raised shadow-lg md:flex-row lg:m-8">
         {/* Map */}
-        <div className="relative flex-1">
+        <div ref={mapBoxRef} className="relative min-h-0 flex-1">
           <DeckGL
             viewState={viewState}
-            onViewStateChange={({ viewState: vs }) => setViewState(vs)}
+            onViewStateChange={onViewStateChange}
             layers={layers}
             controller={true}
             getTooltip={({ object }) =>
               object && `${gatewayName(object.public_key) || object.mac}`
             }
           >
-            <MapGL mapStyle={dark ? BASEMAP_DARK : BASEMAP_LIGHT}>
-              <NavigationControl position="top-right" />
-            </MapGL>
+            <MapGL mapStyle={dark ? BASEMAP_DARK : BASEMAP_LIGHT} />
           </DeckGL>
+          <MapZoomControl
+            onZoomIn={() => zoomBy(1)}
+            onZoomOut={() => zoomBy(-1)}
+            onResetNorth={resetNorth}
+            bearing={viewState.bearing}
+            pitch={viewState.pitch}
+            touch={isMobile}
+            className="right-2.5 top-2.5"
+          />
         </div>
 
         {/* Sidebar table */}
-        <div className="flex w-80 flex-col border-l border-border">
+        <div className="flex h-2/5 flex-col border-t border-border md:h-auto md:w-80 md:border-l md:border-t-0">
           <div className="flex items-center justify-between border-b border-border px-4 py-3">
             <h3 className="text-sm font-medium text-content-primary">
               Gateway Locations

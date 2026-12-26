@@ -349,27 +349,6 @@ export function groupHits(hits, win) {
   return { rows, sameSpot };
 }
 
-// ---- zoom buttons ----
-
-const TILE = 512; // px of the world at zoom 0, in deck.gl and MapLibre alike
-/** deck.gl's own closest zoom, which the wheel and a pinch stop at. */
-export const MAX_ZOOM = 20;
-
-/**
- * `camera` ({ longitude, latitude, zoom }) zoomed by `delta` levels about its
- * center, on a map `height` px tall. It stops where deck.gl's controller stops a
- * gesture: at MAX_ZOOM, and where the world just fills the map's height, with the
- * center moved off a pole when the view would run past it. MapLibre holds the
- * basemap to the same edges, so a camera past them would part the dots from it.
- */
-export function zoomCamera({ longitude, latitude, zoom }, delta, height) {
-  const min = Math.max(0, Math.log2(height / TILE));
-  const next = Math.min(MAX_ZOOM, Math.max(min, zoom + delta));
-  const half = Math.min(0.5, height / (2 * TILE * 2 ** next)); // of the world's height
-  const edge = (Math.atan(Math.sinh(Math.PI * (1 - 2 * half))) * 180) / Math.PI;
-  return { longitude, latitude: Math.min(edge, Math.max(-edge, latitude)), zoom: next };
-}
-
 // ---- URL state ----
 // ?window=7d&ouis=12,691&min=100&max=5000. Every parameter is optional: the
 // defaults are the 30-day window, every OUI, and the full packet range.

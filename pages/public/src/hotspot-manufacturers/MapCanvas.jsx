@@ -8,10 +8,12 @@ import { DeckGL } from "@deck.gl/react";
 import { MapView } from "@deck.gl/core";
 import { ScatterplotLayer } from "@deck.gl/layers";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { isTransitionFrame } from "../lib/mapZoom.js";
 import { prefersReducedMotion } from "../lib/useReducedMotion.js";
+import MapZoomControl from "../components/MapZoomControl.jsx";
 import { COPY } from "./copy.js";
 import { MAX_ZOOM, cameraForBounds, fitCamera, hexToRgb, minZoomFor, topHit } from "./data.js";
-import { MapCredits, MapTooltip, ZoomControl } from "./panels.jsx";
+import { MapCredits, MapTooltip } from "./panels.jsx";
 import { FADED, FADED_SCALE, RING_RGBA, STROKE_RGBA, dotRadius, dotStroke, ringRadius } from "./theme.js";
 
 const BASEMAP_LIGHT = "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json";
@@ -104,12 +106,14 @@ const MapCanvas = forwardRef(function MapCanvas(
   );
 
   const handleViewStateChange = useCallback(
-    ({ viewState: next, interactionState }) => {
+    (change) => {
+      const { viewState: next, interactionState } = change;
       // The controller can still turn the map from the keyboard (a modifier and an
       // arrow). The page's measurements assume north up and no tilt.
       if (next.pitch || next.bearing) return;
       const byUser = interactionState?.isDragging || interactionState?.isZooming || interactionState?.isPanning;
-      if (byUser) zoomGoal.current = null;
+      // deck.gl can leave those flags set through a button's own transition.
+      if (byUser && !isTransitionFrame(change)) zoomGoal.current = null;
       if (interactionState?.inTransition) {
         setViewState(next);
         return;
@@ -287,7 +291,14 @@ const MapCanvas = forwardRef(function MapCanvas(
         <MapGL mapStyle={isDark ? BASEMAP_DARK : BASEMAP_LIGHT} interactive={false} attributionControl={false} />
       </DeckGL>
       {!isMobile && <HoverTip ref={tip} boxRef={boxRef} />}
-      <ZoomControl onZoomIn={() => zoomBy(1)} onZoomOut={() => zoomBy(-1)} isMobile={isMobile} />
+      {/* Clear of a clicked spot's card at the right, and of a phone's sheet. */}
+      <MapZoomControl
+        onZoomIn={() => zoomBy(1)}
+        onZoomOut={() => zoomBy(-1)}
+        layout={isMobile ? "column" : "row"}
+        touch={isMobile}
+        className={isMobile ? "left-3 top-3" : "bottom-9 right-4"}
+      />
       <MapCredits isMobile={isMobile} />
     </>
   );

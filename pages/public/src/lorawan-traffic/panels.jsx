@@ -3,7 +3,7 @@
 // LorawanTrafficMap.jsx.
 import { useEffect, useId, useState } from "react";
 import animalHash from "angry-purple-tiger";
-import { ArrowTopRightOnSquareIcon, ChevronUpIcon, MagnifyingGlassIcon, MinusIcon, PlusIcon, XMarkIcon } from "@heroicons/react/24/outline";
+import { ArrowTopRightOnSquareIcon, ChevronUpIcon, MagnifyingGlassIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import CopyButton from "../components/CopyButton.jsx";
 import Tooltip from "../components/Tooltip.jsx";
 import { numberFormatter, truncateString } from "../lib/utils.js";
@@ -563,33 +563,6 @@ export function MapTooltip({ hover, win, tooltipRef, initialPos }) {
       <p className="mt-0.5 font-mono text-xs tabular-nums text-content">
         {fmt(packets)} <span className="font-sans text-content-tertiary">packets, {win}</span>
       </p>
-    </div>
-  );
-}
-
-// ---- zoom buttons ----
-
-/**
- * The map's zoom, beside the map and not in it: deck.gl owns the camera, and its
- * canvas lies over MapLibre's own controls. Side by side at the bottom right, in
- * the strip a clicked spot's card leaves free; stacked at a phone's top left.
- */
-export function ZoomControl({ onZoomIn, onZoomOut, isMobile }) {
-  const button = `flex items-center justify-center text-content transition hover:bg-surface-inset focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-text ${
-    isMobile ? "h-11 w-11" : "h-7 w-8"
-  }`;
-  return (
-    <div
-      className={`absolute z-10 flex overflow-hidden rounded-lg bg-surface-raised shadow-soft ${
-        isMobile ? "left-2.5 top-2.5 flex-col divide-y divide-border" : "bottom-9 right-4 flex-row-reverse divide-x divide-x-reverse divide-border"
-      }`}
-    >
-      <button type="button" onClick={onZoomIn} aria-label="Zoom in" className={button}>
-        <PlusIcon className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
-      </button>
-      <button type="button" onClick={onZoomOut} aria-label="Zoom out" className={button}>
-        <MinusIcon className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
-      </button>
     </div>
   );
 }

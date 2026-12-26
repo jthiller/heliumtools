@@ -120,7 +120,6 @@ export const COPY = {
   spotDay: (day) => `Active on ${longDay(day)}`,
   spotFar: "Zoom in to list them.",
   zoomIn: "Zoom in",
-  zoomOut: "Zoom out",
   spotLoading: "Loading names",
   spotFailed: "The names did not load.",
   spotPartlyFailed: "Some names did not load.",

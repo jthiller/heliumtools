@@ -1,5 +1,5 @@
 import { memo, useState, useMemo, useCallback, useEffect, useRef } from "react";
-import MapGL, { NavigationControl } from "react-map-gl/maplibre";
+import MapGL from "react-map-gl/maplibre";
 import { DeckGL } from "@deck.gl/react";
 import { WebMercatorViewport } from "@deck.gl/core";
 import { ScatterplotLayer, PolygonLayer, LineLayer } from "@deck.gl/layers";
@@ -7,9 +7,12 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { cellToLatLng, cellToBoundary, cellToParent } from "h3-js";
 import { XMarkIcon } from "@heroicons/react/24/outline";
 import useDarkMode from "../lib/useDarkMode.js";
+import useMapCamera from "../lib/useMapCamera.js";
+import useMediaQuery from "../lib/useMediaQuery.js";
 import useReducedMotion, { prefersReducedMotion } from "../lib/useReducedMotion.js";
 import { readTokenRgb } from "../lib/chartColors.js";
 import CopyButton from "../components/CopyButton.jsx";
+import MapZoomControl from "../components/MapZoomControl.jsx";
 import { Dot, TimeAgo } from "./cards/primitives.jsx";
 import IotTrafficDetail from "./IotTrafficDetail.jsx";
 import { useHotspotCoverage } from "./useIotLookups.js";
@@ -251,7 +254,10 @@ export default memo(function FleetMap({
   const dark = useDarkMode();
   const reducedMotion = useReducedMotion();
   const containerRef = useRef(null);
-  const [viewState, setViewState] = useState(INITIAL_VIEW);
+  const isMobile = useMediaQuery("(max-width: 767px)");
+  const { viewState, setViewState, onViewStateChange, zoomBy } = useMapCamera(INITIAL_VIEW, {
+    heightOf: () => containerRef.current?.clientHeight,
+  });
   // The selected Hotspot (entityKey) and whether its modeled coverage is
   // shown — one state so a new selection always starts with coverage off.
   const [selection, setSelection] = useState({ key: null, coverage: false });
@@ -345,7 +351,7 @@ export default memo(function FleetMap({
         transitionDuration: easeMs(),
       }));
     }
-  }, [mappable, wallet]);
+  }, [mappable, wallet, setViewState]);
 
   const selectedHotspot = useMemo(
     () => (selected ? mappable.find((h) => h.entityKey === selected) : null),
@@ -483,7 +489,15 @@ export default memo(function FleetMap({
       const [longitude, latitude] = at.unproject([width / 2 + mx - tx, height / 2 + my - ty]);
       return { ...vs, longitude, latitude, zoom: fit.zoom, transitionDuration: easeMs() };
     });
-  }, [selected, heartbeatOverlay, heartbeatsLive, selectedWifi]);
+  }, [selected, heartbeatOverlay, heartbeatsLive, selectedWifi, setViewState]);
+  // The zoom buttons are the user's zoom as much as the wheel is, and use the
+  // ease up too: without this, heartbeats arriving after a click would move the
+  // map off what the user chose to look at. onViewStateChange can't tell, since
+  // deck reports the click's frames as a transition of its own.
+  const zoomByButton = (delta) => {
+    easedPositionsRef.current = selectedRef.current;
+    zoomBy(delta);
+  };
 
   // Only active Hotspots with an asserted location (per the service's own
   // record) are modeled; anything else is guaranteed `[]`, so no toggle.
@@ -518,7 +532,7 @@ export default memo(function FleetMap({
         ? p
         : { ...p, latitude: lat, longitude: lng, zoom: FOOTPRINT_ZOOM, transitionDuration: easeMs() },
     );
-  }, [footprint, selectedHotspot]);
+  }, [footprint, selectedHotspot, setViewState]);
 
   const layers = useMemo(() => {
     const out = [];
@@ -665,7 +679,7 @@ export default memo(function FleetMap({
   // A dot selects; empty map deselects; the footprint is read-only.
   const onMapClick = useCallback(
     (info, event) => {
-      // Taps on MapLibre's own controls (zoom, attribution) bubble through
+      // Taps on MapLibre's own controls (the attribution) bubble through
       // deck's container too — they aren't map clicks.
       if (event?.srcEvent?.target?.closest?.(".maplibregl-ctrl")) return;
       if (info.layer?.id === "fleet" && info.object) select(info.object.hotspot.entityKey);
@@ -678,13 +692,14 @@ export default memo(function FleetMap({
     <div ref={containerRef} className="relative h-full w-full overflow-hidden rounded-xl bg-surface-inset">
       <DeckGL
         viewState={viewState}
-        onViewStateChange={({ viewState: vs, interactionState: i }) => {
+        onViewStateChange={(change) => {
+          const i = change.interactionState;
           // A pan or zoom uses up the selection's one positions ease (deck's
           // own eased transitions report `inTransition` instead).
           if (i?.isDragging || i?.isPanning || i?.isZooming || i?.isRotating) {
             easedPositionsRef.current = selectedRef.current;
           }
-          setViewState(vs);
+          onViewStateChange(change);
         }}
         layers={allLayers}
         controller={true}
@@ -696,10 +711,14 @@ export default memo(function FleetMap({
         // Pointer only over dots — the footprint is hoverable, not clickable.
         getCursor={({ isDragging }) => (isDragging ? "grabbing" : hoverDotRef.current ? "pointer" : "grab")}
       >
-        <MapGL mapStyle={dark ? BASEMAP_DARK : BASEMAP_LIGHT}>
-          <NavigationControl position="top-right" showCompass={false} />
-        </MapGL>
+        <MapGL mapStyle={dark ? BASEMAP_DARK : BASEMAP_LIGHT} />
       </DeckGL>
+      <MapZoomControl
+        onZoomIn={() => zoomByButton(1)}
+        onZoomOut={() => zoomByButton(-1)}
+        touch={isMobile}
+        className="right-2.5 top-2.5"
+      />
 
       {hotspots.length > 0 && mappable.length === 0 && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
@@ -714,8 +733,8 @@ export default memo(function FleetMap({
           instead of covering it. The column passes pointer events through to
           the map; only the panel takes them. */}
       <div className="pointer-events-none absolute inset-3 flex flex-col justify-between gap-3">
-        {/* Legend */}
-        <div className="flex shrink-0 flex-col gap-1 self-start rounded-lg bg-surface-raised/90 px-3 py-2 text-xs shadow-soft backdrop-blur">
+        {/* Legend. On a phone it wraps before it reaches the zoom buttons. */}
+        <div className="flex shrink-0 max-md:max-w-[calc(100%-48px)] flex-col gap-1 self-start rounded-lg bg-surface-raised/90 px-3 py-2 text-xs shadow-soft backdrop-blur">
           <LegendRow color={`rgb(${IOT_COLOR.join(",")})`} label="IoT" />
           <LegendRow color={`rgb(${MOBILE_COLOR.join(",")})`} label="Mobile" />
           {legend.inactive && <LegendRow color={`rgb(${INACTIVE_COLOR.join(",")})`} label="Inactive (IoT)" />}
@@ -820,10 +839,12 @@ const FleetMapDetail = memo(function FleetMapDetail({
   const status = row?.status;
   const showStatus = status in IOT_STATUS_LABEL;
   const statusDay = livenessDay(row?.anchor);
+  // On a phone the panel is as wide as the map, so it stops short of the zoom
+  // buttons too: under a short legend a tall one would cover them.
   return (
     <div
       data-map-panel
-      className="pointer-events-auto min-h-0 w-full max-w-[360px] self-start overflow-auto overscroll-contain rounded-xl bg-surface-raised/95 p-3 text-sm shadow-soft-lg backdrop-blur"
+      className="pointer-events-auto min-h-0 w-full max-w-[360px] max-md:max-h-[calc(100%-94px)] self-start overflow-auto overscroll-contain rounded-xl bg-surface-raised/95 p-3 text-sm shadow-soft-lg backdrop-blur"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
