@@ -123,7 +123,7 @@ await run(
       page.setDefaultTimeout(20000);
       page.errors = [];
       page.on('pageerror', (e) => page.errors.push(String(e)));
-      page.on('console', (m) => { if (m.type() === 'error') page.errors.push(m.text()); });
+      page.on('console', (m) => { if (m.type() === 'error') page.errors.push(`${m.text()} ${m.location().url.split('?')[0]}`); });
       await MAPS[name].open(page, how);
       // The probe finds the basemap only once the page has drawn it twice.
       await page.waitForFunction(() => window.__map.deck()?.getViewports().length && (window.__map.map() || window.__map.setView({}))?.isStyleLoaded(), null, { timeout: 60000 });
@@ -323,28 +323,61 @@ await run(
     // deck.gl reports to the page sends the notch behind a real frame, then holds the
     // ease's later frames back until the page has drawn the notch: one that got in
     // first would overwrite it, and there would be no notch left to count from.
+    // A try that never got that order is made again, not judged: on a stalled machine
+    // the ease's first frame can be its last, or React can draw it before the notch,
+    // and the old mistake would not show in either.
     async function notchBehindFrame(page, box, click) {
-      await setView(page, AWAY);
+      let seen;
+      let tries = 0;
+      do {
+        if (tries++) await sleep(SETTLE); // the missed try's ease
+        await setView(page, AWAY);
+        await tapNotch(page, box);
+        await click('Zoom in');
+        seen = await page.evaluate(() => window.__notch);
+      } while (seen.missed && tries < 5);
+      const { frame, notch, held, released, missed } = seen;
+      check("a wheel notch lands right behind a frame of a button's ease, not drawn yet", !missed && Boolean(notch), missed ? `${missed}, ${tries} tries` : `frame at zoom ${frame.toFixed(3)}, notch ${notch ? show(notch) : 'not reported'}, try ${tries}`);
+      const left = await camera(page);
+      check('it stands once the page has drawn it', released && ['longitude', 'latitude', 'zoom'].every((k) => near(left[k], notch[k], 1e-6)), `${show(left)}; ${held} later ${held === 1 ? 'frame' : 'frames'} held back${released ? '' : ', never drawn'}`);
+      await click('Zoom in');
+      await sleep(SETTLE);
+      await moved(page, 'and + counts from there, not from where the button was going', left, 1);
+    }
+
+    /** Sets the tap, for the next click on +. `window.__notch` resolves to what came of it, with the tap gone. */
+    async function tapNotch(page, box) {
       await page.evaluate(([clientX, clientY, from, settle]) => {
         const { deck } = window.__map;
         const { props } = deck();
-        const seen = { frame: null, notch: null, held: 0, released: false };
+        const seen = { missed: 'no frame of the ease', frame: null, notch: null, held: 0, released: false };
         let real = props.onViewStateChange;
         let state = 'armed';
         const isFrame = ({ viewState, interactionState }) => Boolean(interactionState?.inTransition) && viewState.transitionDuration === undefined;
         const drawn = () => ['longitude', 'latitude', 'zoom'].every((k) => Math.abs(props.viewState[k] - seen.notch[k]) < 1e-9);
+        let finish;
+        let cap;
         const notch = () => {
+          if (props.viewState.zoom === seen.frame) {
+            seen.missed = 'the page drew the frame before the notch';
+            finish();
+            return;
+          }
+          seen.missed = null;
+          clearTimeout(cap);
+          cap = setTimeout(finish, 3000); // from here, however long the click and its first frame took
           state = 'notch';
           document.getElementById('deckgl-overlay').dispatchEvent(new WheelEvent('wheel', { deltaY: -240, clientX, clientY, bubbles: true, cancelable: true }));
           state = 'holding';
         };
         window.__notch = new Promise((resolve) => {
-          const finish = () => {
+          finish = () => {
+            clearTimeout(cap);
             clearInterval(poll);
             Object.defineProperty(props, 'onViewStateChange', { configurable: true, enumerable: true, writable: true, value: real });
             resolve(seen);
           };
-          const cap = setTimeout(finish, 3000);
+          cap = setTimeout(finish, 3000);
           const release = () => {
             if (state !== 'holding' || !seen.notch || !drawn()) return;
             state = 'released';
@@ -369,7 +402,11 @@ await run(
             if (state === 'armed' && isFrame(change) && zoom > from + 1e-6) {
               seen.frame = zoom;
               state = 'sending';
-              queueMicrotask(notch); // after deck.gl's animation frame, before React's task
+              if (zoom < from + 1 - 1e-6) queueMicrotask(notch); // after deck.gl's animation frame, before React's task
+              else {
+                seen.missed = "the ease's first frame was its last";
+                queueMicrotask(finish);
+              }
             }
             return real(change);
           };
@@ -377,23 +414,22 @@ await run(
           Object.defineProperty(props, 'onViewStateChange', { configurable: true, enumerable: true, get: () => tap, set: (next) => { real = next; } });
         });
       }, [box.x + box.width * 0.75, box.y + box.height * 0.4, AWAY.zoom, SETTLE]);
-      await click('Zoom in');
-      const { frame, notch, held, released } = await page.evaluate(() => window.__notch);
-      check("a wheel notch lands right behind a frame of a button's ease", Boolean(notch) && frame > AWAY.zoom && frame < AWAY.zoom + 1, `frame at zoom ${frame?.toFixed(3)}, notch ${notch ? show(notch) : 'not reported'}`);
-      const left = await camera(page);
-      check('it stands once the page has drawn it', released && ['longitude', 'latitude', 'zoom'].every((k) => near(left[k], notch[k], 1e-6)), `${show(left)}; ${held} later ${held === 1 ? 'frame' : 'frames'} held back${released ? '' : ', never drawn'}`);
-      await click('Zoom in');
-      await sleep(SETTLE);
-      await moved(page, 'and + counts from there, not from where the button was going', left, 1);
     }
 
     // The same with nothing held back. The ease's next frame usually overwrites the
     // notch before React has rendered it, and the ease runs to its end. The map did
     // that before it had these buttons, and either end is a pass: what matters is that
     // the next click counts from where the map came to rest.
+    // The press and the notch must both have reached the page, though, and moved it.
     async function notchDuringEase(page, box, click) {
       await setView(page, AWAY);
       await page.mouse.move(box.x + box.width * 0.75, box.y + box.height * 0.4);
+      await button(page, 'Zoom in').evaluate((plus) => {
+        window.__reached = [];
+        const note = (el, type) => el.addEventListener(type, () => window.__reached.push(type), { once: true, capture: true });
+        note(plus, 'click');
+        note(document.getElementById('deckgl-overlay').parentElement, 'wheel'); // where deck.gl listens: the basemap lies over the canvas
+      });
       await button(page, 'Zoom in').focus();
       await page.keyboard.press('Enter'); // so the pointer stays over the map
       await page.mouse.wheel(0, -240);
@@ -406,8 +442,9 @@ await run(
         still = ['longitude', 'latitude', 'zoom'].every((k) => near(now[k], left[k], 1e-9));
         left = now;
       }
+      const reached = (await page.evaluate(() => window.__reached)).join(' then ');
       const kept = !near(left.longitude, AWAY.longitude, 1e-6) || !near(left.latitude, AWAY.latitude, 1e-6);
-      check("a real wheel notch during a button's ease leaves the map at rest", still, `${show(left)}: the notch was ${kept ? 'kept' : 'dropped for the ease'}`);
+      check("a real wheel notch during a button's ease leaves the map at rest, on the notch or where the button was going", still && reached === 'click then wheel' && (kept || near(left.zoom, AWAY.zoom + 1)), `${show(left)}: ${reached || 'nothing'} reached the page, the notch was ${kept ? 'kept' : 'dropped for the ease'}${still ? '' : ', still moving'}`);
       await click('Zoom in');
       await sleep(SETTLE);
       await moved(page, 'and + counts from where it rests', left, 1);
