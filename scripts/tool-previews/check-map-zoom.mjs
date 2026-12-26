@@ -36,7 +36,12 @@ function check(what, ok, detail = '') {
   if (!ok) failures.push(`${where}: ${what}`);
 }
 const near = (a, b, by = 0.01) => Math.abs(a - b) <= by;
+const same = (a, b, by = 1e-6) => ['longitude', 'latitude', 'zoom'].every((k) => near(a[k], b[k], by));
 const show = (c) => `${c.longitude.toFixed(4)}, ${c.latitude.toFixed(4)}, zoom ${c.zoom.toFixed(2)}`;
+// Which try a case was judged on, given why each one before it was missed.
+const MAX_TRIES = 5;
+const tryOf = (missed) => `try ${missed.length + 1}${missed.length ? `, after: ${missed.join('; ')}` : ''}`;
+const noTry = (missed) => `${missed.length} tries: ${missed.join('; ')}`;
 
 // Each map: `open` leaves it loaded and still; `move(page, i)` starts a camera move
 // the page makes by itself, in under `moveMs`, to a different place for i = 0 and 1.
@@ -114,7 +119,7 @@ await run(
     const placeAway = async (page) => {
       await setView(page, AWAY);
       const at = await camera(page);
-      return ['longitude', 'latitude', 'zoom'].every((k) => near(at[k], AWAY[k], 1e-6)) ? null : `the map was put at ${show(AWAY)} and is at ${show(at)}`;
+      return same(at, AWAY) ? null : `the map was put at ${show(AWAY)} and is at ${show(at)}`;
     };
     const button = (page, name) => page.getByRole('button', { name, exact: true });
     const boxOf = (page, name) => button(page, name).boundingBox({ timeout: 5000 });
@@ -331,27 +336,37 @@ await run(
     // ease's later frames back until the page has drawn the notch: one that got in
     // first would overwrite it, and there would be no notch left to count from.
     // A try that never got that order is made again, not judged: on a stalled machine
-    // the ease's first frame can be its last, or React can draw it before the notch,
-    // and the old mistake would not show in either.
+    // the ease's first frame can be its last, and the old mistake would not show. That
+    // React has not drawn the frame is checked before the notch goes out, not assumed.
+    // A click that starts no ease is no missed try: the check fails there and then.
     async function notchBehindFrame(page, box, click) {
+      const what = "a wheel notch lands right behind a frame of a button's ease, not drawn yet";
+      const missed = [];
       let seen;
-      let tries = 0;
       do {
-        if (tries++) await sleep(SETTLE); // the missed try's ease
+        if (missed.length) await sleep(SETTLE); // the missed try's ease
         const astray = await placeAway(page);
-        if (astray) {
-          seen = { missed: astray };
-          continue;
+        if (astray) seen = { missed: astray };
+        else {
+          await tapNotch(page, box);
+          await click('Zoom in');
+          seen = await page.evaluate(() => window.__notch);
+          if (seen.frame === null) { // the click did nothing, or its ease ran untapped
+            await sleep(SETTLE);
+            const at = await camera(page);
+            if (near(at.zoom, AWAY.zoom, 1e-6)) {
+              check(what, false, `the click on + started no ease, the map is still at ${show(at)}, ${tryOf(missed)}`);
+              return;
+            }
+          }
         }
-        await tapNotch(page, box);
-        await click('Zoom in');
-        seen = await page.evaluate(() => window.__notch);
-      } while (seen.missed && tries < 5);
-      const { frame, notch, held, released, missed } = seen;
-      check("a wheel notch lands right behind a frame of a button's ease, not drawn yet", !missed && Boolean(notch), missed ? `${missed}, ${tries} tries` : `frame at zoom ${frame.toFixed(3)}, notch ${notch ? show(notch) : 'not reported'}, try ${tries}`);
-      if (missed) return; // nothing to count from
+        if (seen.missed) missed.push(seen.missed);
+      } while (seen.missed && missed.length < MAX_TRIES);
+      const { frame, notch, held, released } = seen;
+      check(what, !seen.missed && Boolean(notch), seen.missed ? noTry(missed) : `frame at zoom ${frame.toFixed(3)}, notch ${notch ? show(notch) : 'not reported'}, ${tryOf(missed)}`);
+      if (seen.missed) return; // nothing to count from
       const left = await camera(page);
-      check('it stands once the page has drawn it', released && ['longitude', 'latitude', 'zoom'].every((k) => near(left[k], notch[k], 1e-6)), `${show(left)}; ${held} later ${held === 1 ? 'frame' : 'frames'} held back${released ? '' : ', never drawn'}`);
+      check('it stands once the page has drawn it', released && same(left, notch), `${show(left)}; ${held} later ${held === 1 ? 'frame' : 'frames'} held back${released ? '' : ', never drawn'}`);
       await click('Zoom in');
       await sleep(SETTLE);
       await moved(page, 'and + counts from there, not from where the button was going', left, 1);
@@ -432,49 +447,101 @@ await run(
     // notch before React has rendered it, and the ease runs to its end. The map did
     // that before it had these buttons, and either end is a pass: what matters is that
     // the next click counts from where the map came to rest.
-    // The notch must have come during the ease, though, and deck.gl must have taken it.
-    // One that came after the ease, on a stalled machine, is a missed try here too.
+    // deck.gl's own report of the notch says whether a transition was running. A notch
+    // that did not reach the page, came before the press or after the ease, or was not
+    // taken by deck.gl is a missed try. A press that started no ease fails at once.
+    // "Kept" is at rest on the very camera deck.gl reported for the notch.
     async function notchDuringEase(page, box, click) {
+      const what = "a real wheel notch reaches deck.gl during a button's ease";
+      const missed = [];
       let left;
       let still;
-      let missed;
-      let tries = 0;
+      let notch;
+      let miss;
       do {
-        tries++;
-        missed = await placeAway(page);
-        if (missed) continue;
-        await page.mouse.move(box.x + box.width * 0.75, box.y + box.height * 0.4);
-        await button(page, 'Zoom in').evaluate((plus) => {
-          window.__reached = { pressed: false, wheel: null };
-          plus.addEventListener('click', () => { window.__reached.pressed = true; }, { once: true });
-          // On the window, so after deck.gl, which cancels the wheel events it acts on.
-          window.addEventListener('wheel', (e) => { window.__reached.wheel = { pressed: window.__reached.pressed, taken: e.defaultPrevented, zoom: window.__map.camera().zoom }; }, { once: true });
-        });
-        await button(page, 'Zoom in').focus();
-        await page.keyboard.press('Enter'); // so the pointer stays over the map
-        await page.mouse.wheel(0, -240);
-        await sleep(SETTLE);
-        left = await camera(page);
-        still = false;
-        for (let i = 0; i < 20 && !still; i++) {
-          await sleep(150);
-          const now = await camera(page);
-          still = ['longitude', 'latitude', 'zoom'].every((k) => near(now[k], left[k], 1e-9));
-          left = now;
+        miss = await placeAway(page);
+        if (!miss) {
+          await page.mouse.move(box.x + box.width * 0.75, box.y + box.height * 0.4);
+          await recordNotch(page);
+          await button(page, 'Zoom in').focus();
+          // By keyboard, so the pointer stays over the map. Enter clicks as it goes down,
+          // and the notch has to arrive inside a 200 ms ease: the key comes up after it,
+          // so that only one round trip lies between the two.
+          await page.keyboard.down('Enter');
+          await page.mouse.wheel(0, -240);
+          await page.keyboard.up('Enter');
+          await sleep(SETTLE);
+          left = await camera(page);
+          still = false;
+          for (let i = 0; i < 20 && !still; i++) {
+            await sleep(150);
+            const now = await camera(page);
+            still = same(now, left, 1e-9);
+            left = now;
+          }
+          const { wheel, eased } = await page.evaluate(() => window.__reached.stop());
+          notch = wheel?.notch;
+          if (!wheel) miss = 'no wheel event reached the page';
+          else if (!wheel.taken || !notch) miss = 'deck.gl did not take the notch';
+          else if (!eased && !notch.inTransition && near(wheel.zoom, AWAY.zoom, 1e-6)) {
+            // `eased` too: deck.gl ends an ease as it reports the last frame, which React
+            // has yet to draw, so the drawn zoom alone could take one just over for none.
+            check(what, false, `Enter on + started no ease, the map was still at zoom ${wheel.zoom.toFixed(2)} when the notch came, ${tryOf(missed)}`);
+            return;
+          } else if (!wheel.pressed) miss = 'the notch came before the press';
+          else if (!notch.inTransition) miss = 'the notch came after the ease';
         }
-        const { wheel } = await page.evaluate(() => window.__reached);
-        if (!wheel) missed = 'no wheel event reached the page';
-        else if (!wheel.pressed) missed = 'the notch came before the press';
-        else if (!wheel.taken) missed = 'deck.gl did not take the notch';
-        else if (wheel.zoom > AWAY.zoom + 1 - 1e-6) missed = 'the notch came after the ease';
-      } while (missed && tries < 5);
-      check("a real wheel notch reaches deck.gl during a button's ease", !missed, missed ? `${missed}, ${tries} tries` : `try ${tries}`);
-      if (missed) return; // nothing to judge
-      const kept = !near(left.longitude, AWAY.longitude, 1e-6) || !near(left.latitude, AWAY.latitude, 1e-6);
-      check('it leaves the map at rest, on the notch or where the button was going', still && (kept || near(left.zoom, AWAY.zoom + 1)), `${show(left)}: the notch was ${kept ? 'kept' : 'dropped for the ease'}${still ? '' : ', still moving'}`);
+        if (miss) missed.push(miss);
+      } while (miss && missed.length < MAX_TRIES);
+      check(what, !miss, miss ? noTry(missed) : tryOf(missed));
+      if (miss) return; // nothing to judge
+      const kept = same(left, notch);
+      const dropped = same(left, { ...AWAY, zoom: AWAY.zoom + 1 });
+      check('it leaves the map at rest, on the notch or where the button was going', still && (kept || dropped), `${show(left)}: the notch at ${show(notch)} was ${kept ? 'kept' : dropped ? 'dropped for the ease' : 'neither kept nor dropped for the ease'}${still ? '' : ', still moving'}`);
       await click('Zoom in');
       await sleep(SETTLE);
       await moved(page, 'and + counts from where it rests', left, 1);
+    }
+
+    /** Records the next press on + and the next wheel event, with what deck.gl reports for it. `window.__reached.stop()` returns them and takes the recorder off. */
+    async function recordNotch(page) {
+      await button(page, 'Zoom in').evaluate((plus) => {
+        const { deck, camera } = window.__map;
+        const { props } = deck();
+        const seen = { pressed: false, eased: false, wheel: null };
+        const listeners = new AbortController();
+        const once = { once: true, signal: listeners.signal };
+        let real = props.onViewStateChange;
+        let dispatching = false;
+        const tap = (change) => {
+          const { viewState: { longitude, latitude, zoom }, interactionState } = change;
+          const inTransition = Boolean(interactionState?.inTransition); // now: deck.gl goes on writing to that object
+          if (dispatching) seen.wheel.notch ??= { longitude, latitude, zoom, inTransition };
+          else if (inTransition) seen.eased = true;
+          return real(change);
+        };
+        const stop = () => {
+          clearTimeout(cap);
+          listeners.abort();
+          Object.defineProperty(props, 'onViewStateChange', { configurable: true, enumerable: true, writable: true, value: real });
+          return seen;
+        };
+        const cap = setTimeout(stop, 30000); // if nobody reads it: a try takes about 4 s
+        // An accessor, because every render of the page assigns this prop again.
+        Object.defineProperty(props, 'onViewStateChange', { configurable: true, enumerable: true, get: () => tap, set: (next) => { real = next; } });
+        plus.addEventListener('click', () => { seen.pressed = true; }, once);
+        // On the window, one before deck.gl's own listener and one after it, which
+        // cancels the wheel events it acts on.
+        window.addEventListener('wheel', () => {
+          seen.wheel = { pressed: seen.pressed, taken: false, zoom: camera().zoom, notch: null };
+          dispatching = true;
+        }, { ...once, capture: true });
+        window.addEventListener('wheel', (e) => {
+          dispatching = false;
+          seen.wheel.taken = e.defaultPrevented;
+        }, once);
+        window.__reached = { stop };
+      });
     }
 
     // A double-click that can zoom no closer starts no transition, and deck.gl then
