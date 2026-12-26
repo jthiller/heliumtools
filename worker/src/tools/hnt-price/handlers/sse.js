@@ -10,8 +10,17 @@ import { corsHeaders } from "../../../lib/response.js";
 
 // A stream that has been silent this long gets a comment line. Idle HTTP
 // responses are culled by proxies and mobile networks, and EventSource has no
-// ping of its own to notice.
-export const PING_MS = 15_000;
+// ping of its own to notice. It is longer than the hub's 15 seconds between two
+// polls, so while the price moves the snapshots keep the stream alive and a
+// ping only fills a gap.
+export const PING_MS = 20_000;
+
+// A stream that got no snapshot for this long is ended, and EventSource
+// reconnects. The oracle alone moves the price about every 5 minutes, so this
+// much silence means the stream has lost its hub, or both price sources are
+// down. The pings can't show that: they come from here, not from the hub. A new
+// connection arms the hub's alarm again if it had none.
+export const STALE_MS = 10 * 60_000;
 
 const encoder = new TextEncoder();
 // `retry:` tells EventSource how long to wait before reconnecting. A line that
@@ -28,15 +37,18 @@ export async function handleSse(request, hub) {
 
   const { readable, writable } = new TransformStream();
   const writer = writable.getWriter();
-  let timer;
+  let pingTimer;
+  let staleTimer;
   let ended = false;
 
-  // The client left or the hub went away. Closing the socket takes this client
-  // off the hub's roster; closing the stream makes EventSource reconnect.
+  // The client left, the hub went away, or no snapshot came for too long.
+  // Closing the socket takes this client off the hub's roster; closing the
+  // stream makes EventSource reconnect.
   const end = () => {
     if (ended) return;
     ended = true;
-    clearTimeout(timer);
+    clearTimeout(pingTimer);
+    clearTimeout(staleTimer);
     try {
       ws.close(1000);
     } catch {
@@ -49,20 +61,28 @@ export async function handleSse(request, hub) {
   // client is gone.
   const send = (chunk) => {
     writer.write(chunk).catch(end);
-    clearTimeout(timer);
-    timer = setTimeout(() => send(PING), PING_MS);
+    clearTimeout(pingTimer);
+    pingTimer = setTimeout(() => send(PING), PING_MS);
+  };
+
+  const awaitSnapshot = () => {
+    clearTimeout(staleTimer);
+    staleTimer = setTimeout(end, STALE_MS);
   };
 
   // One `data:` line per frame is enough: the hub sends JSON.stringify output,
   // which never contains a raw newline.
   ws.addEventListener("message", (event) => {
-    if (!ended) send(encoder.encode(`data: ${event.data}\n\n`));
+    if (ended) return;
+    send(encoder.encode(`data: ${event.data}\n\n`));
+    awaitSnapshot();
   });
   ws.addEventListener("close", end);
   ws.addEventListener("error", end);
   request.signal?.addEventListener("abort", end);
 
   send(RETRY_HINT);
+  awaitSnapshot();
   // Only now does the socket deliver, the hub's replayed snapshot first.
   ws.accept();
   // A signal that fired during the await above never calls the listener.

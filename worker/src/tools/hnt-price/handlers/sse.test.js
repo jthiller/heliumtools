@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PING_MS, handleSse } from "./sse.js";
+import { PING_MS, STALE_MS, handleSse } from "./sse.js";
 
 class HubSocket extends EventTarget {
   accepted = false;
@@ -73,6 +73,30 @@ test("when the hub goes away the stream ends, so that EventSource reconnects", a
   await next();
   ws.dispatchEvent(new Event("close"));
   assert.equal(await next(), "end");
+});
+
+test("a stream that gets no snapshot for too long is ended, so that EventSource reconnects", async (t) => {
+  const { ws, next } = await open(t);
+  await next();
+  ws.message("1");
+  assert.equal(await next(), "data: 1\n\n");
+  t.mock.timers.tick(STALE_MS - 1);
+  assert.equal(ws.closed, false);
+  t.mock.timers.tick(1);
+  assert.ok(ws.closed);
+  let chunk;
+  do chunk = await next(); while (chunk === ": ping\n\n");
+  assert.equal(chunk, "end");
+});
+
+test("each snapshot starts that wait over", async (t) => {
+  const { ws } = await open(t);
+  t.mock.timers.tick(STALE_MS - 1);
+  ws.message("1");
+  t.mock.timers.tick(STALE_MS - 1);
+  assert.equal(ws.closed, false);
+  t.mock.timers.tick(1);
+  assert.ok(ws.closed);
 });
 
 test("the hub's refusal is passed on as it is", async () => {

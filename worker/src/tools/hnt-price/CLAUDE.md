@@ -212,8 +212,8 @@ Cloudflare, the hub's Metrics tab shows it as duration.
 - **Alarm arming is ensure-style, through one chokepoint.** `ensureScheduled()`
   is the only place the heartbeat-vs-teardown decision is made
   (`countSubscribers() > 0 ? armHeartbeat() : armTeardown()`); `webSocketClose`,
-  `webSocketError`, `webSocketMessage`, the tail of `alarm()`, `releaseSse()`,
-  and the SSE connect path all call it. A DO has ONE alarm and
+  `webSocketError`, `webSocketMessage` and the tail of `alarm()` all call it. A
+  connect arms the heartbeat directly. A DO has ONE alarm and
   `setAlarm` REPLACES it, so `armHeartbeat()` first checks `storage.getAlarm()`
   and only sets when nothing is pending or the pending alarm is later. An
   unconditional set from every wake path would let steady client churn postpone
@@ -262,11 +262,19 @@ above.
   `accept()` the socket, which delivers the hub's replay as the first event.
 - **Each hub frame** becomes `data: <json>\n\n`. The hub sends `JSON.stringify`
   output, which never contains a raw newline.
-- **Keepalive**: `: ping\n\n` whenever `PING_MS` (15s) pass without a frame. The
+- **Keepalive**: `: ping\n\n` whenever `PING_MS` (20s) pass without a frame. The
   timer starts over with every write, so the README's promise holds: something at
-  least every 15 seconds. The timer is in the Worker, never in the hub.
-- **The end**: the client's abort signal, a rejected write, or the hub's socket
-  closing. All three close both the socket, which takes the client off the hub's
+  least every 20 seconds. It is longer than the hub's 15s between polls on
+  purpose: at 15s the ping fired a moment before nearly every snapshot. The timer
+  is in the Worker, never in the hub.
+- **Stale streams end**: after `STALE_MS` (10 min) without a hub frame the stream
+  is closed like any other end. The pings come from the Worker, so they don't
+  show that the hub still polls; the oracle alone changes the price about every 5
+  minutes, so 10 silent minutes mean a lost hub (an alarm that ran out of
+  retries, a socket that died without a close) or both sources down. The
+  reconnect is a new connect, which arms the hub's alarm if it had none.
+- **The end**: the client's abort signal, a rejected write, the hub's socket
+  closing, or the stale timer. All of them close both the socket, which takes the client off the hub's
   roster, and the stream, so that `EventSource` reconnects. The signal needs
   `enable_request_signal` in `worker/wrangler.jsonc`. In local workerd
   (2026-12-26) it fired with the next write, so a departed client was gone after
@@ -385,7 +393,7 @@ whose callers can tolerate a skipped refresh).
   edge-triggered on price change, so silence is normal. Clients must reconnect on
   close (and optionally on prolonged silence); the README's example shows the
   backoff. **SSE is the opposite** — a data frame or a `: ping` comment at least
-  every 15s, so a quiet `/sse` stream past ~15s really is broken. Don't
+  every 20s, so a quiet `/sse` stream past ~20s really is broken. Don't
   "unify" the two by adding pings to WS (it would waste a frame per socket per
   tick on a transport the runtime already keeps alive) or by dropping them from
   SSE (idle HTTP responses get culled and `EventSource` cannot tell).

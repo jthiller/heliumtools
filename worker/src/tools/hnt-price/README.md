@@ -135,7 +135,7 @@ Two things to know:
   own: reconnect when the socket closes, and optionally after silence far longer
   than you would expect. Intermediate proxies and mobile radios can drop a socket
   without either end noticing. If you want a guaranteed heartbeat, use `/sse`,
-  which sends a comment line whenever 15 seconds pass without a snapshot.
+  which sends a comment line whenever 20 seconds pass without a snapshot.
 
 Browser example with reconnect and backoff:
 
@@ -197,12 +197,16 @@ What arrives on the stream:
   so expect a frame at roughly that cadence while trading is active. A frame does
   not mean the oracle advanced; de-duplicate on `oracle.publish_time` if that is
   all you care about.
-- A comment line (`: ping`) whenever 15 seconds pass without a snapshot.
+- A comment line (`: ping`) whenever 20 seconds pass without a snapshot.
   `EventSource` discards comments, so you never see it in your handler. Between
-  the two, something reaches you at least every 15 seconds for as long as you are
+  the two, something reaches you at least every 20 seconds for as long as you are
   connected. That is what keeps proxies and mobile networks from culling a stream
   that has gone quiet. A gap much longer than that means the stream is broken,
   not that the price is stable.
+- The end of the stream, if 10 minutes pass without a snapshot. The oracle alone
+  changes the price about every 5 minutes, so that much silence means the stream
+  has gone stale. `EventSource` reconnects by itself and gets a snapshot on
+  connect, as always.
 - A `retry: 3000` hint on connect. Reconnection is native to `EventSource`, and
   that hint just tells it how long to wait. You write none of it yourself.
 
