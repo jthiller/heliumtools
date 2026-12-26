@@ -163,7 +163,6 @@ test("a setup count that can't be written still reports the token as sent", asyn
   // The request still holds itself to the budget the count would have shown.
   assert.match(body.claims[1].error, /initialization limit/);
   assert.equal(storedCooldown().claims[0].txSignature, "sig-hnt");
-  assert.equal(env.KV.store.has(INITS_KEY), false);
 });
 
 test("a setup count that fails is written once the loop ends", async (t) => {

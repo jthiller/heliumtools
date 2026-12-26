@@ -92,7 +92,7 @@ function storeClaimResults(env, entityKey, claimedAt, claims) {
 /**
  * Write today's count of recipient setups, the budget MAX_RECIPIENT_INITS_PER_DAY
  * caps. Returns whether it was written. Never throws: the setup it counts is
- * already on chain, so a KV failure must not report that token as failed.
+ * already sent, so a KV failure must not report that token as failed.
  */
 async function storeInitCount(env, initKey, initsToday) {
   try {
@@ -277,8 +277,8 @@ async function claimHotspot(env, entityKey) {
     } else if (recorded && claims.length > recorded.count) {
       await refreshClaimResults(env, entityKey, claims, recorded);
     }
-    // A setup count that couldn't be written gets one more try, so the daily
-    // budget isn't left short of a setup that was paid for.
+    // A setup count that couldn't be written gets one more try, so later
+    // requests see today's setup as spent.
     if (!initCountStored) await storeInitCount(env, initKey, initsToday);
 
     console.log(JSON.stringify({
