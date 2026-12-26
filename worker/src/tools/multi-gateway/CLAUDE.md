@@ -299,7 +299,8 @@ memo-gated) to avoid a re-render cascade.
   gone on to another tool, so the page has to close the stream itself
   (`disconnectSse`): when it unmounts, and once the tab has been hidden for 5
   minutes (`lib/hiddenPause.js`). When the tab is shown again the stream is
-  rebuilt and an open inspector loads its packets anew. One stream left open
+  rebuilt and an open inspector loads its packets again (`refreshPackets`), which
+  replaces what it shows only once the new batch is there. One stream left open
   keeps the hub Durable Object awake, which is about 11,000 GB-s a day.
 - `packetWorker.js` — the Web Worker that owns the **entire ingest pipeline** off
   the main thread: the SSE/WebSocket EventSource, one `segmentation.js` segmenter

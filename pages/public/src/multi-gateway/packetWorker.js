@@ -227,6 +227,30 @@ async function subscribePackets(mac) {
   return { packets: kept, tracks: summariesFor(mac) };
 }
 
+// Load what an open gateway missed while the stream was paused. Unlike a new
+// subscribe this replaces nothing until the batch is there: when the fetch
+// fails, the page keeps what it shows and live packets keep joining the same
+// tracks. Resolves null then, and when the mac was closed or reopened meanwhile.
+async function refreshPackets(mac) {
+  const before = segmenters.get(mac);
+  if (!before) return null;
+  let packets;
+  try {
+    packets = await fetchGatewayPackets(mac);
+  } catch {
+    return null;
+  }
+  if (segmenters.get(mac) !== before) return null;
+  const own = createSegmenter();
+  // Go on counting: a Device filter set before the pause names a track id, and
+  // must not end up on another device's track.
+  own.nextId = before.nextId;
+  segmenters.set(mac, own);
+  const kept = ingestBatch(own, packets.map((p) => ({ ...p, _new: false })));
+  writePackets(mac, kept).catch(() => {});
+  return { packets: kept, tracks: summariesFor(mac) };
+}
+
 function unsubscribePackets(mac) {
   subscribedMacs.delete(mac);
   segmenters.delete(mac);
@@ -249,6 +273,14 @@ self.onmessage = async (e) => {
       });
       break;
     }
+    case "refresh_packets":
+      self.postMessage({
+        type: "refresh_packets_done",
+        requestId: msg.requestId,
+        mac: msg.mac,
+        batch: await refreshPackets(msg.mac),
+      });
+      break;
     case "unsubscribe_packets":
       unsubscribePackets(msg.mac);
       self.postMessage({ type: "unsubscribe_packets_done", requestId: msg.requestId, mac: msg.mac });

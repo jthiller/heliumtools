@@ -56,6 +56,7 @@ import {
   disconnectSse,
   onWorkerEvent,
   reconnectSse,
+  refreshPackets,
   subscribePackets,
   unsubscribePackets,
 } from "./packetWorkerClient.js";
@@ -788,8 +789,30 @@ function GatewayInspector({ mac, publicKey, region, ouiLookup, resumes, onClose 
       off();
       unsubscribePackets(mac);
     };
-    // `resumes`: packets sent while the stream was paused only come with a
-    // new batch.
+  }, [mac]);
+
+  // The stream came back after a pause: packets sent meanwhile only come with a
+  // new batch. What's shown stays until that is there, and for good if it
+  // doesn't come. A first load still under way brings them itself.
+  const handledResumes = useRef(resumes);
+  useEffect(() => {
+    if (handledResumes.current === resumes) return;
+    handledResumes.current = resumes;
+    if (loading) return;
+    let cancelled = false;
+    refreshPackets(mac).then(({ batch }) => {
+      if (cancelled || !batch) return;
+      setPackets(batch.packets.map((p) => ({ ...p, _id: ++idRef.current })));
+      setTracks(batch.tracks);
+      // Same gateway, so every NetID keeps the colour it has.
+      setNetIdFamilies((prev) => {
+        const map = assignNetIdFamilies(prev.map, batch.tracks);
+        return map === prev.map ? prev : { mac, map };
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [mac, resumes]);
 
   // Hover state shared across chart, table, and (future) events bar so they

@@ -83,6 +83,12 @@ export function subscribePackets(mac) {
   return call({ type: "subscribe_packets", mac });
 }
 
+// Fetch an open mac's packets again after a pause. `batch` is null when there
+// is nothing to show instead of what's there (the fetch failed, for one).
+export function refreshPackets(mac) {
+  return call({ type: "refresh_packets", mac });
+}
+
 export function unsubscribePackets(mac) {
   return call({ type: "unsubscribe_packets", mac });
 }
