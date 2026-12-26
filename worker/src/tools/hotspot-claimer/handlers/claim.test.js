@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { beforeEach, mock, test } from "node:test";
+import { afterEach, beforeEach, mock, test } from "node:test";
 
 // The handler's services reach Solana, the reward oracles and the Entity API;
 // these tests replace them at the module boundary and keep KV in memory. No
@@ -22,14 +22,46 @@ const { handleClaim } = await import("./claim.js");
 
 const ENTITY_KEY = "11111111111111111111111111111111111111111111";
 const today = new Date().toISOString().slice(0, 10);
+const COOLDOWN_KEY = `claim:hotspot:${ENTITY_KEY}`;
+const DAILY_KEY = `claims:daily:${today}`;
+const KV_429 = "KV PUT failed: 429 Too Many Requests";
 const reward = (label) => ({ claimable: true, pending: "100", label, oracleRewards: [], destination: null, recipientExists: true });
 const sent = (tokenKey) => ({ token: tokenKey.toUpperCase(), decimals: 6, txSignature: `sig-${tokenKey}` });
+const signatures = (claims) => claims.map((c) => c.txSignature);
 const claimRequest = () => new Request("https://worker.test/claim", { method: "POST", body: JSON.stringify({ entityKey: ENTITY_KEY }) });
 let env;
 let waited;
 const ctx = { waitUntil: (promise) => waited.push(promise) };
+const storedCooldown = () => JSON.parse(env.KV.store.get(COOLDOWN_KEY));
+
+// The handler waits out KV's same-key write gap with setTimeout. The tests run
+// on a mocked clock, and `settled` ticks it until the claim answers.
+async function settled(pending) {
+  let done = false;
+  pending.finally(() => { done = true; });
+  for (let i = 0; !done && i < 50; i++) {
+    await new Promise(setImmediate);
+    mock.timers.tick(1000);
+  }
+  return pending;
+}
+const claim = () => settled(handleClaim(claimRequest(), env, ctx));
+
+/** KV.put throws when refuses(key, n) is true; n counts the puts to that key, from 1. Mutes the handler's error log. */
+function refusePuts(t, refuses, message = KV_429) {
+  t.mock.method(console, "error", () => {});
+  const { put } = env.KV;
+  const puts = new Map();
+  env.KV.put = async (key, value) => {
+    const n = (puts.get(key) ?? 0) + 1;
+    puts.set(key, n);
+    if (refuses(key, n)) throw new Error(message);
+    return put(key, value);
+  };
+}
 
 beforeEach(() => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
   const store = new Map();
   env = {
     HOTSPOT_CLAIM_PAYER_WALLET_PRIVATE_KEY: "test-payer",
@@ -39,119 +71,98 @@ beforeEach(() => {
   pendingRewards = { hnt: reward("HNT"), iot: reward("IOT") };
   claimToken = async (tokenKey) => sent(tokenKey);
 });
+afterEach(() => mock.timers.reset());
 
 test("the claim runs under waitUntil, so a client disconnect can't cut it short", async () => {
-  const response = await handleClaim(claimRequest(), env, ctx);
+  const response = await claim();
   assert.equal(waited.length, 1);
   assert.equal(await waited[0], response);
   assert.equal((await response.json()).success, true);
 });
 
 test("the cooldown and daily count are recorded once the first token is broadcast", async () => {
-  let started;
-  const secondStarted = new Promise((resolve) => { started = resolve; });
-  let finishSecond;
+  const secondStarted = Promise.withResolvers();
+  const second = Promise.withResolvers();
   claimToken = (tokenKey) => {
     if (tokenKey === "hnt") return Promise.resolve(sent(tokenKey));
-    started();
-    return new Promise((resolve) => { finishSecond = () => resolve(sent(tokenKey)); });
+    secondStarted.resolve();
+    return second.promise;
   };
   const pending = handleClaim(claimRequest(), env, ctx);
-  await secondStarted;
+  await secondStarted.promise;
   // A request cut off here, between tokens, has already started the cooldown.
-  const early = JSON.parse(env.KV.store.get(`claim:hotspot:${ENTITY_KEY}`));
-  assert.deepEqual(early.claims.map((c) => c.txSignature), ["sig-hnt"]);
-  assert.equal(env.KV.store.get(`claims:daily:${today}`), "1");
-  finishSecond();
-  assert.equal((await (await pending).json()).success, true);
-  const final = JSON.parse(env.KV.store.get(`claim:hotspot:${ENTITY_KEY}`));
-  assert.deepEqual(final.claims.map((c) => c.txSignature), ["sig-hnt", "sig-iot"]);
+  const early = storedCooldown();
+  assert.deepEqual(signatures(early.claims), ["sig-hnt"]);
+  assert.equal(env.KV.store.get(DAILY_KEY), "1");
+  second.resolve(sent("iot"));
+  assert.equal((await (await settled(pending)).json()).success, true);
+  const final = storedCooldown();
+  assert.deepEqual(signatures(final.claims), ["sig-hnt", "sig-iot"]);
   assert.equal(final.claimedAt, early.claimedAt);
-  assert.equal(env.KV.store.get(`claims:daily:${today}`), "1");
+  assert.equal(env.KV.store.get(DAILY_KEY), "1");
 });
 
 test("a later token refused at once still answers with the sent claim", async () => {
   // Workers KV refuses a second write to one key within a second.
   const lastWrite = new Map();
-  const put = env.KV.put;
+  const { put } = env.KV;
   env.KV.put = async (key, value) => {
     const now = Date.now();
-    if (now - (lastWrite.get(key) ?? -Infinity) < 1000) throw new Error("KV PUT failed: 429 Too Many Requests");
+    if (now - (lastWrite.get(key) ?? -Infinity) < 1000) throw new Error(KV_429);
     lastWrite.set(key, now);
     return put(key, value);
   };
   // HNT needs its recipient set up, and today's setup budget is spent.
   pendingRewards = { iot: reward("IOT"), hnt: { ...reward("HNT"), recipientExists: false } };
   env.KV.store.set(`claims:inits:${today}`, "1");
-  const response = await handleClaim(claimRequest(), env, ctx);
+  const response = await claim();
   assert.equal(response.status, 200);
   const body = await response.json();
   assert.equal(body.success, true);
   assert.equal(body.claims[0].txSignature, "sig-iot");
   assert.match(body.claims[1].error, /initialization limit/);
-  const stored = JSON.parse(env.KV.store.get(`claim:hotspot:${ENTITY_KEY}`));
-  assert.equal(stored.claims.length, 2);
+  assert.equal(storedCooldown().claims.length, 2);
 });
 
 test("a failed results refresh doesn't turn a sent claim into an error", async (t) => {
-  t.mock.method(console, "error", () => {});
-  const put = env.KV.put;
-  let cooldownWrites = 0;
-  env.KV.put = async (key, value) => {
-    if (key === `claim:hotspot:${ENTITY_KEY}` && ++cooldownWrites > 1) throw new Error("KV PUT failed: 429 Too Many Requests");
-    return put(key, value);
-  };
-  const response = await handleClaim(claimRequest(), env, ctx);
+  refusePuts(t, (key, n) => key === COOLDOWN_KEY && n > 1);
+  const response = await claim();
   assert.equal(response.status, 200);
-  const body = await response.json();
-  assert.deepEqual(body.claims.map((c) => c.txSignature), ["sig-hnt", "sig-iot"]);
+  assert.deepEqual(signatures((await response.json()).claims), ["sig-hnt", "sig-iot"]);
   // The cooldown from the first broadcast stands, with the results it had.
-  const stored = JSON.parse(env.KV.store.get(`claim:hotspot:${ENTITY_KEY}`));
-  assert.deepEqual(stored.claims.map((c) => c.txSignature), ["sig-hnt"]);
-  assert.equal(env.KV.store.get(`claims:daily:${today}`), "1");
+  assert.deepEqual(signatures(storedCooldown().claims), ["sig-hnt"]);
+  assert.equal(env.KV.store.get(DAILY_KEY), "1");
 });
 
 test("a cooldown write that fails is retried with the next token, and stops nothing", async (t) => {
-  t.mock.method(console, "error", () => {});
-  const put = env.KV.put;
-  let cooldownWrites = 0;
-  env.KV.put = async (key, value) => {
-    if (key === `claim:hotspot:${ENTITY_KEY}` && ++cooldownWrites === 1) throw new Error("KV PUT failed: 500");
-    return put(key, value);
-  };
-  const response = await handleClaim(claimRequest(), env, ctx);
+  refusePuts(t, (key, n) => key === COOLDOWN_KEY && n === 1, "KV PUT failed: 500");
+  const response = await claim();
   assert.equal(response.status, 200);
-  assert.deepEqual((await response.json()).claims.map((c) => c.txSignature), ["sig-hnt", "sig-iot"]);
-  const stored = JSON.parse(env.KV.store.get(`claim:hotspot:${ENTITY_KEY}`));
-  assert.deepEqual(stored.claims.map((c) => c.txSignature), ["sig-hnt", "sig-iot"]);
-  assert.equal(env.KV.store.get(`claims:daily:${today}`), "1");
+  assert.deepEqual(signatures((await response.json()).claims), ["sig-hnt", "sig-iot"]);
+  assert.deepEqual(signatures(storedCooldown().claims), ["sig-hnt", "sig-iot"]);
+  assert.equal(env.KV.store.get(DAILY_KEY), "1");
 });
 
 test("a daily count that can't be written keeps the cooldown and the response", async (t) => {
-  t.mock.method(console, "error", () => {});
-  const put = env.KV.put;
-  env.KV.put = async (key, value) => {
-    if (key === `claims:daily:${today}`) throw new Error("KV PUT failed: 429 Too Many Requests");
-    return put(key, value);
-  };
-  const response = await handleClaim(claimRequest(), env, ctx);
+  refusePuts(t, (key) => key === DAILY_KEY);
+  const response = await claim();
   assert.equal(response.status, 200);
-  assert.deepEqual((await response.json()).claims.map((c) => c.txSignature), ["sig-hnt", "sig-iot"]);
-  assert.equal(env.KV.store.has(`claim:hotspot:${ENTITY_KEY}`), true);
+  assert.deepEqual(signatures((await response.json()).claims), ["sig-hnt", "sig-iot"]);
+  assert.equal(env.KV.store.has(COOLDOWN_KEY), true);
 });
 
 test("a claim where every token fails records nothing", async (t) => {
   t.mock.method(console, "error", () => {});
   claimToken = async () => { throw new Error("oracle unavailable"); };
-  const body = await (await handleClaim(claimRequest(), env, ctx)).json();
+  const body = await (await claim()).json();
   assert.equal(body.success, false);
-  assert.equal(env.KV.store.has(`claim:hotspot:${ENTITY_KEY}`), false);
-  assert.equal(env.KV.store.has(`claims:daily:${today}`), false);
+  assert.equal(env.KV.store.has(COOLDOWN_KEY), false);
+  assert.equal(env.KV.store.has(DAILY_KEY), false);
 });
 
 test("a recorded claim blocks the next one for the cooldown", async () => {
-  await handleClaim(claimRequest(), env, ctx);
-  const again = await handleClaim(claimRequest(), env, ctx);
+  await claim();
+  const again = await claim();
   assert.equal(again.status, 429);
   assert.equal((await again.json()).type, "hotspot");
 });

@@ -49,8 +49,9 @@ async function checkRateLimits(env, entityKey) {
 
 /**
  * Record a successful claim in rate-limit KV: start the per-Hotspot cooldown
- * and count it toward the global daily limit. Returns when it was recorded,
- * or null when the cooldown couldn't be written. Never throws: by now a
+ * and count it toward the global daily limit. Returns the record (when the
+ * claim was made, when the write finished, how many results it holds), or
+ * null when the cooldown couldn't be written. Never throws: by now a
  * transaction is on chain, and a KV failure must neither stop the remaining
  * tokens nor turn the claim into an error response.
  */
@@ -73,7 +74,7 @@ async function recordClaim(env, entityKey, claims) {
   } catch (err) {
     console.error("Daily claim count write failed:", err.message);
   }
-  return claimedAt;
+  return { claimedAt, at: Date.now(), count: claims.length };
 }
 
 /**
@@ -96,14 +97,14 @@ const KV_SAME_KEY_WRITE_GAP_MS = 1000;
  * Replace the results recorded with the first broadcast by the full list,
  * once later tokens added to it. Best effort: the cooldown and the daily
  * count are already in place, so a failure here is logged and never turns a
- * sent claim into an error response. `recordedAt` is when recordClaim
- * returned; the write waits out the rest of KV's same-key gap from there.
+ * sent claim into an error response. The write waits out the rest of KV's
+ * same-key gap since the record.
  */
-async function refreshClaimResults(env, entityKey, claimedAt, claims, recordedAt) {
+async function refreshClaimResults(env, entityKey, claims, recorded) {
   try {
-    const wait = recordedAt + KV_SAME_KEY_WRITE_GAP_MS - Date.now();
+    const wait = recorded.at + KV_SAME_KEY_WRITE_GAP_MS - Date.now();
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-    await storeClaimResults(env, entityKey, claimedAt, claims);
+    await storeClaimResults(env, entityKey, recorded.claimedAt, claims);
   } catch (err) {
     console.error("Claim results refresh failed:", err.message);
   }
@@ -203,9 +204,7 @@ async function claimHotspot(env, entityKey) {
     // still leaves the cooldown and the daily count. If that write fails, the
     // next broadcast (or the end of the loop) tries again.
     const claims = [];
-    let claimedAt = null;
-    let recordedAt = 0;
-    let recordedCount = 0;
+    let recorded = null;
     for (const [tokenKey, rewardData] of claimableTokens) {
       try {
         // If recipient needs init, check daily limit
@@ -246,6 +245,7 @@ async function claimHotspot(env, entityKey) {
           txSignature: result.txSignature,
           explorerUrl: `https://solscan.io/tx/${result.txSignature}`,
         });
+        recorded ??= await recordClaim(env, entityKey, claims);
       } catch (err) {
         console.error(`Claim failed for ${tokenKey}:`, err.message, err.stack);
         claims.push({
@@ -253,21 +253,14 @@ async function claimHotspot(env, entityKey) {
           error: err.message,
         });
       }
-
-      // Record the claim for rate limiting (even partial success)
-      if (!claimedAt && claims[claims.length - 1].txSignature) {
-        claimedAt = await recordClaim(env, entityKey, claims);
-        recordedAt = Date.now();
-        recordedCount = claims.length;
-      }
     }
 
-    // Store the full results once later tokens added to what was recorded.
+    // Retry a record that failed, or store the results later tokens added.
     const anySuccess = claims.some((c) => c.txSignature);
-    if (anySuccess && !claimedAt) {
+    if (anySuccess && !recorded) {
       await recordClaim(env, entityKey, claims);
-    } else if (anySuccess && claims.length > recordedCount) {
-      await refreshClaimResults(env, entityKey, claimedAt, claims, recordedAt);
+    } else if (recorded && claims.length > recorded.count) {
+      await refreshClaimResults(env, entityKey, claims, recorded);
     }
 
     console.log(JSON.stringify({
