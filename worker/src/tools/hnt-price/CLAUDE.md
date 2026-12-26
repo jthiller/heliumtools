@@ -283,9 +283,24 @@ instance and the same poll: WebSocket (`/ws`) and SSE (`/sse`).
   own and re-registers. The billing arithmetic — the one place these figures
   live — run against the account's real 2026-08 billing-period usage: one 128 MB
   DO pinned 24/7 is ≈ **329k GB-s/month** against the plan's 400k included, on
-  top of a measured ≈ 250k GB-s baseline (multi-gateway viewing), so the worst
-  realistic overage is ≈ **$2.24/mo**. Accepted deliberately at that number. If
-  the duration pool ever tightens, this is the line item to look at first.
+  top of a measured ≈ 250k GB-s baseline (multi-gateway viewing). Cloudflare
+  rounds usage above the included amount up to a full million GB-s, so going over
+  by any amount costs **$12.50** for that month. If the duration pool ever
+  tightens, this is the line item to look at first.
+- **A departed SSE client is dropped sooner with `enable_request_signal`** (in
+  `compatibility_flags`, `worker/wrangler.jsonc`). Without the flag
+  `request.signal` never aborts, so only the backstop is left: the alarm's write
+  to the abandoned stream has to reject, and that takes a few ticks to come back
+  through the hops in between. Measured in local workerd (wrangler 4.80),
+  2026-12-26, four runs each: without the flag a client that left was released
+  on the fourth tick, 50 to 58 s later; with it on the second tick, 20 to 28 s
+  later. Either way `countSubscribers()` gets back to zero and the teardown alarm
+  follows. Production, still without the flag, was already as quick
+  (2026-12-26): the hub's last alarm came 27 s after a test client was killed,
+  and 5 to 30 s after 22 earlier streams ended. So the flag is not what lets the
+  hub sleep. When it is awake all day, a client is really connected: in the week
+  to 2026-12-26 that was one browser tab on docs.helium.com, which held 88% of
+  the `/sse` connection time.
 - **Subscriber accounting** is `state.getWebSockets().length + sseWriters.size` —
   nothing persisted, and `countSubscribers()` is where that rationale is written
   down. The combined figure is what every call site wants: the shared connect

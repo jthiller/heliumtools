@@ -47,11 +47,13 @@ import {
 import MapGL, { Source, Layer } from "react-map-gl/maplibre";
 import { DeckGL } from "@deck.gl/react";
 import { ScatterplotLayer } from "@deck.gl/layers";
+import { pauseWhileHidden } from "../lib/hiddenPause.js";
 import useDarkMode from "../lib/useDarkMode.js";
 import useMapCamera from "../lib/useMapCamera.js";
 import useMediaQuery from "../lib/useMediaQuery.js";
 import {
   connectSse,
+  disconnectSse,
   onWorkerEvent,
   reconnectSse,
   subscribePackets,
@@ -174,22 +176,25 @@ function useMultiGateway() {
     }),
   );
 
-  // Initial REST load + refresh on visibility return. The worker's SSE
-  // keeps gateway state live even when the tab is backgrounded, but mobile
-  // browsers occasionally suspend the worker mid-stream — the resumed
-  // EventSource is dead without firing an error. Visibility return both
-  // refreshes the gateway list via REST and pokes the worker to rebuild
-  // its SSE connection from scratch so live updates resume.
+  // Initial REST load + refresh on visibility return. The worker's SSE keeps
+  // gateway state live for a while when the tab is backgrounded, then it is
+  // closed (hiddenPause.js), because every open stream keeps the hub Durable
+  // Object awake. Mobile browsers also occasionally suspend the worker
+  // mid-stream, and the resumed EventSource is dead without firing an error. So
+  // visibility return always refreshes the gateway list via REST and has the
+  // worker rebuild its SSE connection from scratch. After a pause the worker
+  // also loads what an open inspector missed (`missed_packets`).
   useEffect(() => {
     list.refresh();
-    const onVisible = () => {
-      if (document.visibilityState !== "visible") return;
-      list.refresh();
-      reconnectSse();
-    };
-    document.addEventListener("visibilitychange", onVisible);
+    const stop = pauseWhileHidden({
+      onPause: disconnectSse,
+      onVisible: () => {
+        list.refresh();
+        reconnectSse();
+      },
+    });
     return () => {
-      document.removeEventListener("visibilitychange", onVisible);
+      stop();
       list.cancel();
     };
   }, []);
@@ -277,7 +282,11 @@ function useMultiGateway() {
           break;
       }
     });
-    return off;
+    return () => {
+      off();
+      // The worker lives on after the page is left, and so would its stream.
+      disconnectSse();
+    };
   }, []);
 
   // Memoize derived counts so they are only recomputed when gateways changes,
@@ -719,6 +728,7 @@ function GatewayInspector({ mac, publicKey, region, ouiLookup, onClose }) {
   //   - replays an IDB snapshot (`cached_packets`) so the chart paints fast
   //   - resolves the subscribe promise with the authoritative network batch
   //   - streams live SSE-delivered packets as `subscribed_packet` broadcasts
+  //   - after a pause, sends what was missed as one `missed_packets` broadcast
   // We attach the per-session `_id` here on the main thread so React keys
   // stay stable (the worker has no notion of session id).
   useEffect(() => {
@@ -754,6 +764,15 @@ function GatewayInspector({ mac, publicKey, region, ouiLookup, onClose }) {
         const pkt = { ...event.packet, _id: ++idRef.current };
         setPackets((prev) => {
           const next = [...prev, pkt];
+          return next.length > MAX_PACKETS ? next.slice(-MAX_PACKETS) : next;
+        });
+        applyTracks(event.tracks);
+      } else if (event.type === "missed_packets") {
+        // The stream came back after a pause. These are added to what's shown,
+        // so the history collected so far, the filters and the tracks stay.
+        const added = tagPackets(event.packets);
+        setPackets((prev) => {
+          const next = [...prev, ...added];
           return next.length > MAX_PACKETS ? next.slice(-MAX_PACKETS) : next;
         });
         applyTracks(event.tracks);

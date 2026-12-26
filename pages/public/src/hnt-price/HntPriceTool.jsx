@@ -3,6 +3,7 @@ import { ArrowTopRightOnSquareIcon, PlayIcon } from "@heroicons/react/24/outline
 import Header from "../components/Header.jsx";
 import CopyButton from "../components/CopyButton.jsx";
 import StatusBanner from "../components/StatusBanner.jsx";
+import { pauseWhileHidden } from "../lib/hiddenPause.js";
 import { formatTimeAgo, numberFormatter } from "../lib/utils.js";
 import { useWebMcpTools } from "../webmcp/useWebMcpTools.js";
 import { hntPriceTools } from "./webmcpTools.js";
@@ -61,8 +62,9 @@ const STREAM_STATES = {
  *
  * Reconnection is entirely native: the server opens with a retry: 3000 hint and
  * EventSource redials on its own, so there is no backoff logic here. The
- * cleanup close() is the part that matters. Every open stream pins the worker's
- * price hub Durable Object in memory, so navigating away has to drop it.
+ * close() calls are the part that matters. Every open stream pins the worker's
+ * price hub Durable Object in memory, so navigating away has to drop it, and so
+ * does a tab that stays in the background (hiddenPause.js).
  */
 function useHntPriceStream() {
   const [snapshot, setSnapshot] = useState(null);
@@ -70,35 +72,59 @@ function useHntPriceStream() {
   const [lastFrameAt, setLastFrameAt] = useState(null);
 
   useEffect(() => {
-    let source;
-    try {
-      source = new EventSource(SSE_URL);
-    } catch {
-      setStatus("offline");
-      return undefined;
-    }
+    let source = null;
 
-    source.onopen = () => setStatus("live");
+    const close = () => {
+      source?.close();
+      source = null;
+    };
 
-    source.onmessage = (event) => {
-      let data;
+    const open = () => {
+      close();
+      let es;
       try {
-        data = JSON.parse(event.data);
+        es = new EventSource(SSE_URL);
       } catch {
-        return; // A frame we cannot parse is not a reason to drop the stream.
+        setStatus("offline");
+        return;
       }
-      setSnapshot(data);
-      setLastFrameAt(Date.now());
-      setStatus("live");
+      source = es;
+
+      es.onopen = () => setStatus("live");
+
+      es.onmessage = (event) => {
+        let data;
+        try {
+          data = JSON.parse(event.data);
+        } catch {
+          return; // A frame we cannot parse is not a reason to drop the stream.
+        }
+        setSnapshot(data);
+        setLastFrameAt(Date.now());
+        setStatus("live");
+      };
+
+      es.onerror = () => {
+        // CLOSED means EventSource has given up for good. Anything else is its
+        // own redial already in flight.
+        setStatus(es.readyState === EventSource.CLOSED ? "offline" : "reconnecting");
+      };
     };
 
-    source.onerror = () => {
-      // CLOSED means EventSource has given up for good. Anything else is its
-      // own redial already in flight.
-      setStatus(source.readyState === EventSource.CLOSED ? "offline" : "reconnecting");
+    open();
+    const stop = pauseWhileHidden({
+      onPause: () => {
+        close();
+        setStatus("reconnecting"); // what the page shows until it is back
+      },
+      onVisible: (wasPaused) => {
+        if (wasPaused) open();
+      },
+    });
+    return () => {
+      stop();
+      close();
     };
-
-    return () => source.close();
   }, []);
 
   return { snapshot, status, lastFrameAt };
