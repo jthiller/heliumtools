@@ -104,7 +104,10 @@ const DcPurchaseTool = lazy(() => import("./dc-purchase/DcPurchaseTool.jsx"));
 const OrderStatus = lazy(() => import("./dc-purchase/OrderStatus.jsx"));
 const HotspotClaimer = lazy(() => import("./hotspot-claimer/HotspotClaimer.jsx"));
 const HotspotMap = lazy(() => import("./hotspot-map/HotspotMap.jsx"));
+const LorawanTrafficMap = lazy(() => import("./lorawan-traffic/LorawanTrafficMap.jsx"));
+const HotspotManufacturers = lazy(() => import("./hotspot-manufacturers/HotspotManufacturers.jsx"));
 const HntPriceTool = lazy(() => import("./hnt-price/HntPriceTool.jsx"));
+const IotApiDocs = lazy(() => import("./iot-api/IotApiDocs.jsx"));
 const MultiGateway = lazy(() => import("./multi-gateway/MultiGateway.jsx"));
 const DcMintTool = lazy(() => import("./dc-mint/DcMintTool.jsx"));
 const IotOnboard = lazy(() => import("./iot-onboard/IotOnboard.jsx"));
@@ -113,6 +116,7 @@ const UpdateLocation = lazy(() => import("./update-location/UpdateLocation.jsx")
 const VeHnt = lazy(() => import("./ve-hnt/VeHnt.jsx"));
 const Vote = lazy(() => import("./vote/Vote.jsx"));
 const VotesIndex = lazy(() => import("./vote/VotesIndex.jsx"));
+const CouncilEmissions = lazy(() => import("./council-emissions/CouncilEmissions.jsx"));
 const WalletDashboard = lazy(() => import("./wallet-dashboard/WalletDashboard.jsx"));
 const BrandGuidelines = lazy(() => import("./brand/BrandGuidelines.jsx"));
 const SolanaProvider = lazy(() => import("./multi-gateway/SolanaProvider.jsx"));
@@ -131,8 +135,20 @@ ReactDOM.createRoot(document.getElementById("root")).render(
             <Route path="/dc-purchase/order/:orderId" element={<OrderStatus />} />
             <Route path="/hotspot-claimer" element={<HotspotClaimer />} />
             <Route path="/hotspot-map" element={<HotspotMap />} />
+            {/* Network-wide LoRaWAN traffic by operator (OUI), read browser-side
+                from api-iot.heliumtools.org. No worker, no wallet. */}
+            <Route path="/lorawan-traffic" element={<LorawanTrafficMap />} />
+            {/* Active IoT Hotspots by manufacturer, one dot each, read
+                browser-side from api-iot.heliumtools.org. No worker, no wallet. */}
+            <Route path="/hotspot-manufacturers" element={<HotspotManufacturers />} />
             {/* Read-only API demo + docs. No wallet, so no SolanaProvider. */}
             <Route path="/hnt-price" element={<HntPriceTool />} />
+            {/* Live documentation for api-iot.heliumtools.org: every sample is a
+                real request from the browser. No worker, no wallet. */}
+            <Route path="/iot-api" element={<IotApiDocs />} />
+            {/* HIP-149 council emissions and where that HNT goes, served from
+                the worker's cron-built snapshot. Read-only, no wallet. */}
+            <Route path="/council-emissions" element={<CouncilEmissions />} />
             <Route path="/multi-gateway" element={<SolanaProvider><MultiGateway /></SolanaProvider>} />
             <Route path="/dc-mint" element={<SolanaProvider><DcMintTool /></SolanaProvider>} />
             <Route path="/iot-onboard" element={<SolanaProvider><IotOnboard /></SolanaProvider>} />

@@ -7,10 +7,10 @@ through a Durable Object. It also builds the on-chain issue and onboard
 transactions (`handlers/issue.js`) to register a gateway to a Solana wallet.
 
 Packet data comes from an upstream LoRaWAN aggregator host (default
-`hotspot.heliumtools.org`, `lib/host.js`); see "Upstream / Fork". This is the
-only consumer of the IoT onboard builder (`buildOnboardInstruction`) in
-`worker/src/lib/helium-solana.js` (`buildIssueInstruction` is shared with
-mobile-onboard), and the only tool in the repo backed by a Durable Object.
+`hotspot.heliumtools.org`, `lib/host.js`); see "Upstream / Fork". It shares the
+IoT onboard builder (`buildOnboardInstruction`) in
+`worker/src/lib/helium-solana.js` with iot-onboard's data-only mode
+(`buildIssueInstruction` with that and mobile-onboard).
 
 ## Upstream / Fork
 
@@ -39,16 +39,19 @@ aggregator**, not from heliumtools-owned code. The deployment runs a fork:
 
 The worker injects `X-API-Key` (from `env.MULTI_GATEWAY_API_KEY`) on every
 upstream call and does not forward it to clients:
-- `GET /gateways` and `GET /gateways/:mac` (`index.js`, `lib/findGateway.js`)
-- `GET /gateways/:mac/packets` (`index.js`) — initial backfill the chart paints
-  before the live stream takes over
+- `GET /gateways` (`lib/upstream.js`, for the `/gateways` handler and the
+  last-seen cron) and `GET /gateways/:mac` (`lib/findGateway.js`)
+- `GET /gateways/:mac/packets` (`lib/upstream.js`, for the `/packets` handler) —
+  initial backfill the chart paints before the live stream takes over
 - the per-region `/events` SSE stream (`hub.js`) — `data:` envelopes of the form
   `{ type: "uplink" | "downlink" | "gateway_connect" | "gateway_disconnect", ... }`;
   for uplink/downlink the client spreads `data.metadata` into the packet
   (`packetWorker.js`), reading `rssi`, `spreading_factor`, `dev_addr`, `fcnt`,
   `frame_type`, `frequency`, `timestamp`
-- `POST /gateways/:mac/add` (`handlers/issue.js`, with the write key) — the
-  response is parsed for `unsigned_msg` + `gateway_signature`
+- `POST /gateways/:mac/add` (`handlers/issue.js`, with the write key), body
+  `{ owner, payer }`, both the wallet as a Helium key in base58 and not its
+  Solana address (see "Issue" under On-Chain Onboarding) — the response is
+  parsed for `unsigned_msg` + `gateway_signature`
 
 `/events`, `/gateways/:mac/packets`, and `/gateways/:mac/add` are not in the
 upstream README's endpoint list. Code comments in `hub.js` / `index.js` state the
@@ -72,9 +75,9 @@ region per instance, so each port is a separate instance):
 
 `lib/host.js` resolves the host (`MULTI_GATEWAY_HOST` env override, default
 `hotspot.heliumtools.org`). All region calls fan out in parallel and merge
-(`/gateways` sums; `findGateway` / `/packets` returns the first region that has
-the mac). Region calls use plain `http://` (`index.js`, `lib/findGateway.js`,
-`hub.js`).
+(`/gateways` concatenates the regions' lists; `findGateway` / `/packets` returns
+the first region that has the mac). Region calls use plain `http://` (`lib/upstream.js`,
+`lib/findGateway.js`, `hub.js`).
 
 ## Architecture
 
@@ -85,8 +88,9 @@ require `MULTI_GATEWAY_API_KEY`; the worker injects it as `X-API-Key` on every
 upstream call and never forwards it to clients.
 
 **Endpoints:**
-- `GET /gateways` — fan out to all regions, concat `gateways[]`, sum
-  `total`/`connected`.
+- `GET /gateways` — fan out to all regions, concat `gateways[]`, drop the
+  gateways that have been offline for 30 days (see "Unlisted gateways" below),
+  and count `total`/`connected` over what's left.
 - `GET /gateways/:mac/packets` — 16-hex-char mac; first region with the gateway
   wins, else 404. Initial backfill the chart paints before SSE takes over.
 - `GET /events` — **WebSocket** upgrade (not raw SSE). Forwarded to the
@@ -97,19 +101,30 @@ upstream call and never forwards it to clients.
   IotInfo account (the location Option discriminant). Uses `fetchAccount` from
   the **hotspot-claimer** tool (`../hotspot-claimer/services/common.js`).
 - `POST /gateways/:mac/issue { owner }` — build the issue transaction (see
-  On-Chain flow). Returns `already_issued` if the keyToAsset PDA already exists.
+  On-Chain flow). `owner` is the wallet's Solana address. Returns
+  `already_issued` if the keyToAsset PDA already exists, and 500 with the
+  reason when the aggregator's add-gateway message does not name that wallet as
+  its owner.
 - `POST /gateways/:mac/onboard { owner, location, elevation, gain }` — build the
   onboard transaction. `location` is an H3 res-12 cell hex string; `gain` is dBi
   × 10; `elevation` is meters. Returns `already_onboarded` if IotInfo exists.
 - `GET /ouis` — Helium OUI → DevAddr-range catalog (KV cached, see `oui-cache.js`).
   Lets the table label which operator a DevAddr belongs to.
 
-**Cron:** `oui-cache.js` `refreshOuiCache` runs once daily at 00:00 UTC
-(scheduled in `worker/src/index.js`).
+**Cron** (scheduled in `worker/src/index.js`): `oui-cache.js` `refreshOuiCache`
+runs once daily at 00:00 UTC; `last-seen.js` `recordGatewayLastSeen` runs on
+every 6-hourly tick.
 
 **Files:**
-- `index.js` — prefix router + `/gateways` and `/packets` fan-out (`fetchUpstream`
-  parses JSON, treats non-JSON as an error).
+- `index.js` — prefix router + the `/gateways` and `/packets` handlers.
+- `lib/upstream.js` — `fetchRegions(env, path)`, the one per-region GET
+  fan-out: the parsed bodies of the regions that answered ok, in `REGIONS`
+  order (non-JSON counts as a failure, and a region that fails contributes
+  nothing). `/packets` takes its first hit; `fetchAllGateways` concatenates
+  every region's `/gateways`, for the `/gateways` handler and the last-seen
+  cron.
+- `last-seen.js` — which gateways `/gateways` lists, and the KV record behind
+  that (below). Unit-tested in `last-seen.test.js` (`cd worker && npm test`).
 - `hub.js` — the `MultiGatewayHub` Durable Object (see below).
 - `regions.js` — the region→port table above (single source of truth).
 - `oui-cache.js` — calls the Helium IoT config service over **gRPC-web**
@@ -124,6 +139,63 @@ upstream call and never forwards it to clients.
   and read its `public_key`.
 - `handlers/onchain.js` — batch on-chain status (above).
 - `handlers/issue.js` — issue + onboard transaction builders (below).
+
+### Unlisted gateways (`last-seen.js`)
+
+The aggregator keeps a key for every gateway that ever connected and lists them
+all. `GET /gateways` leaves out the ones that have been **offline for 30 days**
+(`STALE_AFTER_MS`), from the list and from `total`/`connected`; the page's fleet
+totals, map and agent tools all read that list, so they follow. Nothing is
+removed upstream: the keys stay on the server (the fork has no delete endpoint),
+and a gateway is listed again as soon as it reconnects. The per-mac endpoints
+(`/gateways/:mac/packets`, `/issue`, `/onboard`) are not filtered, so
+`/multi-gateway?mac=…` still opens an unlisted gateway's inspector.
+
+- **Rule** (`isStale`): a connected gateway is always listed. An offline one is
+  measured from its last-seen time, the later of the worker's record and
+  `now − last_uplink_seconds_ago`; at 30 days or more it is left out. An offline
+  gateway with neither a record nor a reported uplink has nothing to measure
+  from and is left out too.
+- **Why the worker keeps a record**: the aggregator holds `last_uplink` and its
+  packet counters in memory (`Instant`s in the fork's `gateway_table.rs`) and
+  never records a disconnect time. A restart of a region's instance resets every
+  gateway there to `last_uplink_seconds_ago: null` and zero counts. Without a
+  record, a gateway hidden for being 40 days offline would come back after a
+  restart, and one that went offline yesterday would be indistinguishable from it.
+- **Record**: KV key `multi-gateway:last-seen`, `{ ["REGION:MAC"]: lastSeenMs }`,
+  no TTL. It is keyed by region and MAC, not MAC alone: each region is its own
+  aggregator instance with its own keypair per MAC, so a gateway that moved
+  from one region's port to another's is two gateways, and the one left behind
+  must age out on its own. `recordGatewayLastSeen` (6-hourly cron, the only
+  writer) folds one fetch of the fleet into it with `mergeLastSeen`: connected
+  ⇒ now, else the reported uplink time, never moving a time back, and leaving
+  alone any gateway missing from the fetch (its region was unreachable). It
+  reads KV directly, not through `kvGetJson`: a failed read must throw, since
+  merging into an empty record would write away what the aggregator no longer
+  remembers. The merge drops times past the 30-day window: an offline gateway
+  that old is stale with or without an entry, so the record holds only what
+  can change a verdict and stays bounded by the gateways seen in the last 30
+  days.
+- **Request path** (`fetchListedGateways`) reads the record best-effort, in
+  parallel with the fan-out; if KV can't be read, the rule runs on the
+  aggregator's report alone.
+- **Limits**: last-seen is "connected at a poll, or last uplink", so it is
+  accurate to the 6-hour poll. A gateway that connects for the first time and
+  drops again with no uplink and no poll in between has no last-seen and goes
+  unlisted until it reconnects.
+- **Frontend** (`gatewayList.js`, `useMultiGateway`): the page's list is a
+  `/gateways` snapshot that stream events then patch, so it is read again
+  whenever the stream may have said something the page can't act on: a
+  `gateway_connect` for a mac the list doesn't have (a new gateway, or an
+  unlisted one coming back; the event carries no public key or counts), and
+  every time the stream reports `connected` (what it sent before opening or
+  during a gap never arrives). Those reloads go through `refreshSoon()`: one
+  request `REFRESH_DELAY_MS` (1 s) after the first ask, however many events ask.
+  Every load, the visibility one included, is latest-wins: an answer that lands
+  after a newer request started is dropped, so an older snapshot can't undo a
+  newer one. Not covered: one region's upstream dropping while others stay up
+  (the hub reports only all-or-nothing status), and stream events that arrive
+  between the worker reading the aggregator and the page applying the answer.
 
 ### Durable Object: `MultiGatewayHub` (`hub.js`)
 
@@ -179,6 +251,15 @@ upstream/fork footer links.
   "Gateways" section label over the gateway list. The figures size in `cqi` of
   the `<dl>` (capped at 40px), so an eight-digit uplink count never crosses a
   hairline at any width.
+- **Map window** (`GatewayMapModal`): every located gateway on a deck.gl map, with
+  the list beside it (under it below 768px). The M key opens and closes it, and it
+  has no button on the page; Escape, the X and a click on the backdrop close it
+  too. A row's click jumps the map to that gateway. The camera is the shared
+  `lib/useMapCamera.js` and the zoom buttons `components/MapZoomControl.jsx`, at the
+  map's top right, with "Reset north" while the map is turned or tilted: deck.gl
+  owns the camera, so MapLibre's own control does nothing here. Checked headlessly
+  by `scripts/tool-previews/check-map-zoom.mjs`. The location picker in the
+  onboarding wizard is a MapLibre-only map.
 - **Inspector header**: gateway name, its region pill (the same `RegionBadge` as
   its row in the list, which ties the two together), MAC, device count and span.
 - **Packet table** (`GatewayDetail`, the `memo`'d component — it skips
@@ -207,16 +288,32 @@ upstream/fork footer links.
 The 1Hz `nowTick` heartbeat lives in the chart subtree and is rate-limited (not
 memo-gated) to avoid a re-render cascade.
 
+- `gatewayList.js` — `createListRefresher`, the gateway list's REST loads:
+  latest-wins `refresh()` and the coalesced `refreshSoon()` (see "Unlisted
+  gateways" above). Pure module, no React; unit-tested in `gatewayList.test.js`.
 - `packetWorkerClient.js` — main-thread API for the packet Web Worker.
   Request/response calls (`subscribePackets`/`unsubscribePackets`) are matched by
-  `requestId`; broadcasts (`subscribed_packet`, `cached_packets`, `sse_uplink`,
+  `requestId`; broadcasts (`subscribed_packet`, `cached_packets`, `missed_packets`, `sse_uplink`,
   `gateway_connect`, …) go to every `onWorkerEvent` listener. The worker is
-  spawned lazily and lives for the page lifetime.
+  spawned lazily and lives until the tab is closed, also after the visitor has
+  gone on to another tool, so the page has to close the stream itself
+  (`disconnectSse`): when it unmounts, and once the tab has been hidden for 5
+  minutes (`lib/hiddenPause.js`). When the tab is shown again the stream is
+  rebuilt, and the worker fetches the backfill for each open inspector and
+  broadcasts the packets it doesn't have yet as `missed_packets` (`catchUp` in
+  `packetWorker.js`). The page adds them to what it shows: the packets it has
+  collected (up to `MAX_PACKETS`), the tracks, and so the NetID and Device
+  filters all stay. The backfill is a gateway's last 200 packets (under 4
+  minutes on the busiest one, 2026-12), so a pause longer than that leaves a gap
+  in the chart. One stream left open keeps the hub Durable Object awake, which
+  is about 11,000 GB-s a day.
 - `packetWorker.js` — the Web Worker that owns the **entire ingest pipeline** off
   the main thread: the SSE/WebSocket EventSource, one `segmentation.js` segmenter
-  per subscribed mac, and the IDB cache. A backgrounded tab still absorbs SSE,
-  segmentation never jams the UI, and reload hydrates from IDB before the network
-  fetch lands. Handles its own reconnect (EventSource gives up after a non-2xx;
+  per subscribed mac, and the IDB cache. A backgrounded tab still absorbs SSE
+  until the pause above, segmentation never jams the UI, and reload hydrates
+  from IDB before the network fetch lands. While `catchUp` fetches, live packets
+  for that mac are held back and go out after the missed ones, because the
+  segmenter needs each device's packets in order. Handles its own reconnect (EventSource gives up after a non-2xx;
   mobile tab suspension can silently stall it — `reconnectSse` rebuilds; a
   `STALE_RECONNECT_MS=15000` watchdog covers stuck states).
 - `packetCache.js` — IndexedDB cache (one record per mac, ≤500 packets), run
@@ -248,7 +345,10 @@ memo-gated) to avoid a re-render cascade.
   widely-separated bands (e.g. US915 uplinks ~902–915 vs downlinks ~923–928) get a
   fixed-width visual break (`CLUSTER_GAP_MHZ=5`). RSSI maps to opacity.
 - `SolanaProvider.jsx` — wallet-adapter (`Phantom`, `Solflare`) + `ConnectionProvider`
-  for the on-chain onboarding steps. RPC URL from `VITE_SOLANA_URL`.
+  for the on-chain onboarding steps; shared by every wallet tool (`main.jsx`). Its
+  `Connection` points at the Worker's Solana relay (`SOLANA_RPC_ENDPOINT` in
+  `lib/sharedApi.js`, `POST /shared/solana-rpc`), never at an RPC provider, so no
+  provider URL or key is in the bundle. See `worker/src/tools/shared/CLAUDE.md`.
 
 All three time-series surfaces (scatter, events bar, table) share one `hover`
 state so hovering a dot highlights the matching table row and event marker.
@@ -349,9 +449,9 @@ NwkID per a fixed bit-width table, assembles the 24-bit NetID.
 ## On-Chain Onboarding
 
 Two-step Solana flow, both built server-side in `handlers/issue.js` using
-`worker/src/lib/helium-solana.js` (multi-gateway is the **only consumer** of
-`buildOnboardInstruction`; `buildIssueInstruction` is also used by
-mobile-onboard — `iot-onboard` delegates to
+`worker/src/lib/helium-solana.js` (`buildOnboardInstruction` is shared with
+iot-onboard's data-only mode; `buildIssueInstruction` with that and
+mobile-onboard — iot-onboard's full mode delegates to
 the Helium onboarding server instead). Note both steps register the gateway as a
 **data-only IoT Hotspot** (no PoC): 50,000 DC base + 50,000 DC location =
 100,000 DC, which is what `ONBOARD_DC_COST` below uses. The 1,000,000 DC base is
@@ -363,7 +463,12 @@ supports a `full` mode but this tool always builds data-only. Live tier costs:
 1. `findGateway` locates the gateway and its `public_key`.
 2. The worker calls the fork's `POST /gateways/:mac/add` (with the **write**
    key `MULTI_GATEWAY_WRITE_API_KEY`, falling back to `MULTI_GATEWAY_API_KEY`) to
-   get `{ unsigned_msg, gateway_signature }`.
+   get `{ unsigned_msg, gateway_signature }`. It sends `owner` and `payer` as
+   the wallet's **Helium key**: base58 of `0x01` then the 32 wallet bytes
+   (`heliumWalletKey()` in the shared lib), not the Solana address. The fork
+   base58-decodes both and writes the bytes into the add-gateway message as
+   given (`create_add_gateway_txn` in its `gateway_table.rs`), and the verifier
+   accepts only that form of owner (step 5).
 3. If the `keyToAsset` PDA already exists ⇒ `already_issued: true`, nothing to do.
 4. Build `issue_data_only_entity_v0` (Entity Manager program) reading
    `collection`/`merkleTree` from the on-chain `DataOnlyConfig` account at
@@ -372,7 +477,24 @@ supports a `full` mode but this tool always builds data-only. Live tier costs:
    (`https://ecc-verifier.web.helium.io/verify`) with the add-txn's
    `unsigned_msg` + `gateway_signature`; the verifier returns the partially-signed
    wire txn (the ECC keypair lives on the gateway, off-chain). Returns base64 for
-   the wallet to sign.
+   the wallet to sign. Since verifier 0.1.3 it co-signs a data-only issue only
+   when the message's owner is the instruction's recipient as a Helium key (the
+   full rule is in iot-onboard's doc, "Data-only issue and the ECC verifier"),
+   and answers anything else with a bare 400. So the worker first checks that
+   the fork's message names the wallet (`addGatewayNamesOwner()`), and answers
+   500 with the reason when it does not.
+
+Checked 2026-12-10 against the live verifier, with the fork's message rebuilt
+from its source: the 32-byte owner the worker sent until then is refused, and
+the Helium-key form (owner and payer) is co-signed. After that change
+deployed the same day, the deployed fork took the Helium-key `owner`:
+`POST /gateways/<mac>/issue` for a listed gateway in each region that had one
+(US915, EU868) answered `already_issued`, which the worker reaches only after
+the fork's `/add` has answered. A 500 "Failed to get gateway add transaction"
+there would have meant the fork refused it. Still **not** run in production: a
+full issue for a gateway that is not issued yet, the only path that puts the
+fork's own message in front of the verifier. Every listed gateway was already
+issued.
 
 **Onboard** (`POST /onboard`):
 1. Read `keyToAsset` (must exist), `iotInfo` (must NOT exist), `DataOnlyConfig`.
@@ -400,13 +522,18 @@ entered antenna gain by 10. The DC balance check uses `ONBOARD_DC_COST=100000`
 - **shared/geo** — `MultiGateway.jsx` calls `fetchGeo()` from
   `pages/public/src/lib/sharedApi.js` (worker `GET /shared/geo`) to seed the
   location-assertion form with the requester's CF-derived lat/lng.
-- **iot-onboard** — solves the same on-chain problem (issue → onboard) but
-  delegates txn building to `onboarding.dewi.org`; multi-gateway builds the txns
-  locally via the shared lib. The two are independent; do not converge them
-  without care.
-- **`worker/src/lib/helium-solana.js`** — multi-gateway is the sole consumer of
-  `buildOnboardInstruction`; `buildIssueInstruction` and the related PDA/offset
-  exports are shared with **mobile-onboard**. Changes there affect both tools.
+- **iot-onboard** — solves the same on-chain problem (issue → onboard). Its full
+  mode delegates txn building to `onboarding.dewi.org`; its data-only mode
+  (`worker/src/tools/iot-onboard/services/dataOnly.js`) builds the same two
+  transactions as `handlers/issue.js` here, from a Bluetooth signature instead of
+  the aggregator's. mobile-onboard's `handlers/issue.js` is a third copy of the
+  ECC-verifier issue transaction. The copies are independent; do not converge
+  them without care, but a change to what the ECC verifier accepts has to reach
+  all three.
+- **`worker/src/lib/helium-solana.js`** — `buildOnboardInstruction` is shared
+  with **iot-onboard**; `buildIssueInstruction` and the related PDA/offset
+  exports with **iot-onboard** and **mobile-onboard**. Changes there affect all
+  three tools.
 
 ## On-Chain Programs
 
@@ -437,11 +564,20 @@ ECC verification HTTP endpoint: `https://ecc-verifier.web.helium.io`.
 - `SOLANA_RPC_URL` — Helius staked endpoint for on-chain reads and DAS (never log
   or expose).
 - `MULTI_GATEWAY_HUB` — Durable Object binding (`MultiGatewayHub`).
-- `KV` binding — OUI/DevAddr catalog cache (`oui-devaddr-map`, 24h TTL).
-- Frontend: `VITE_SOLANA_URL` for the wallet-adapter connection.
+- `KV` binding — OUI/DevAddr catalog cache (`oui-devaddr-map`, 24h TTL) and the
+  gateway last-seen record (`multi-gateway:last-seen`, no TTL).
+- Frontend: none. The wallet-adapter connection uses the Worker's
+  `/shared/solana-rpc` relay (the old `VITE_SOLANA_URL`, which inlined a provider
+  key into the bundle, is gone).
 
 ## Gotchas
 
+- **The `/add` owner form is a contract between the worker and the fork.** The
+  worker sends the wallet's Helium key and the fork writes the bytes it is
+  sent. If the fork ever adds the tag byte itself, or starts requiring a
+  32-byte Solana address, change `handlers/issue.js` in the same step: the
+  verifier refuses an owner with a doubled or missing tag byte (the worker's
+  own check reports it first).
 - **gRPC-web OUI fetch fails in `wrangler dev`** (Miniflare is HTTP/1.1; the
   Helium config service needs HTTP/2). `getOuiCache` falls back to a live fetch on
   a KV miss, so a cold dev cache yields an empty OUI catalog locally.
@@ -481,7 +617,9 @@ ECC verification HTTP endpoint: `https://ecc-verifier.web.helium.io`.
 
 ## WebMCP
 
-The /multi-gateway page registers agent tools `list-gateways` (live page state, no refetch), `select-gateway` (drives the inspector via `selectMac`), and `get-gateway-packets` (capped, default 25) from `pages/public/src/multi-gateway/webmcpTools.js`. Framework: `pages/public/src/webmcp/CLAUDE.md`.
+The /multi-gateway page registers agent tools `list-gateways` (live page state, no refetch; like the page, it leaves out gateways offline for 30 days, and its description says so), `select-gateway` (drives the inspector via `selectMac`), and `get-gateway-packets` (capped, default 25) from `pages/public/src/multi-gateway/webmcpTools.js`. Framework: `pages/public/src/webmcp/CLAUDE.md`.
+
+Packet reads forward the WebMCP execution signal to fetch. An already-cancelled invocation does not change the selected gateway or affect the page's independent live stream.
 
 ## Landing preview
 

@@ -4,6 +4,21 @@ const API_BASE = import.meta.env.DEV
   ? "/api/shared"
   : "https://api.heliumtools.org/shared";
 
+/**
+ * The Worker's Solana JSON-RPC relay (/shared/solana-rpc): the only Solana
+ * endpoint the browser talks to, so no RPC provider URL or key ships in the
+ * bundle. It takes just the methods the wallet tools use.
+ *
+ * Always the production URL, even in dev: wallet adapters pick the Solana chain
+ * from the endpoint string, and a localhost URL reads as localnet, which
+ * Phantom and Solflare refuse to sign for. In dev, `SOLANA_RPC_FETCH` sends the
+ * requests to the local Worker instead (through the Vite /api proxy).
+ */
+export const SOLANA_RPC_ENDPOINT = "https://api.heliumtools.org/shared/solana-rpc";
+export const SOLANA_RPC_FETCH = import.meta.env.DEV
+  ? (_url, init) => fetch(`${API_BASE}/solana-rpc`, init)
+  : undefined;
+
 let geoPromise = null;
 export function fetchGeo() {
   if (geoPromise) return geoPromise;

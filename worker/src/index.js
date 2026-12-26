@@ -27,8 +27,13 @@ import {
 import { HntPriceHub } from "./tools/hnt-price/hub.js";
 import { handleVoteRequest, runVoteSnapshots } from "./tools/vote/index.js";
 import { handleWalletDashboardRequest } from "./tools/wallet-dashboard/index.js";
+import {
+  handleCouncilEmissionsRequest,
+  runCouncilEmissionsIndex,
+} from "./tools/council-emissions/index.js";
 import { handleSharedRequest } from "./tools/shared/index.js";
 import { refreshOuiCache } from "./tools/multi-gateway/oui-cache.js";
+import { recordGatewayLastSeen } from "./tools/multi-gateway/last-seen.js";
 
 // The high-frequency trigger, branched on in scheduled(). MUST match the entry
 // in wrangler.jsonc triggers.crons. Owned here rather than by any one tool —
@@ -50,6 +55,7 @@ const routes = [
   { prefix: "/hnt-price", handler: handleHntPriceRequest },
   { prefix: "/vote", handler: handleVoteRequest },
   { prefix: "/wallet-dashboard", handler: handleWalletDashboardRequest },
+  { prefix: "/council-emissions", handler: handleCouncilEmissionsRequest },
   { prefix: "/shared", handler: handleSharedRequest },
 ];
 
@@ -97,6 +103,10 @@ export default {
       // WebSocket hub refreshes it every 15s while anyone is streaming; this is
       // the backstop for the (common) case where nobody is.
       run("hnt-price-snapshot", refreshHntPriceSnapshot(env));
+      // Index HIP-149 council emissions and follow where that HNT goes. The
+      // fanout distributes at 00:00 UTC, so this tick picks each emission up within
+      // 15 min; the run is budgeted and single-flight (KV lock).
+      run("council-emissions-index", runCouncilEmissionsIndex(env));
       return;
     }
     // Everything else runs on the 6-hourly tick ("0 0,6,12,18 * * *"). minute is
@@ -110,6 +120,10 @@ export default {
       run("dc-purchase-scheduled", runDcPurchaseScheduled(env, ctx));
       run("iot-onboard-fees", refreshOnboardFees(env));
       run("mobile-onboard-fees", refreshMobileOnboardFees(env));
+      // The aggregator forgets when it last heard a gateway on every restart,
+      // so keep our own record: /multi-gateway/gateways hides gateways that
+      // have been offline for 30 days.
+      run("multi-gateway-last-seen", recordGatewayLastSeen(env));
     }
     // OUI data changes infrequently — refresh once daily at midnight UTC.
     if (hour === 0) run("multi-gateway-oui-cache", refreshOuiCache(env));

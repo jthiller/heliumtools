@@ -3,8 +3,15 @@
     "name": "heliumtools",
     "main": "src/index.js",
     "compatibility_date": "2024-11-01",
+    // enable_request_signal: without it `request.signal` never fires when a
+    // client goes away, and HntPriceHub only drops a departed /sse client once
+    // a write to its stream fails, a few alarm ticks later (about 55 s against
+    // 25 s in local workerd; production took under 30 s without the flag. See
+    // worker/src/tools/hnt-price/CLAUDE.md).
+    // Default only from compatibility date 2026-11-17. env.production inherits it.
     "compatibility_flags": [
-        "nodejs_compat"
+        "nodejs_compat",
+        "enable_request_signal"
     ],
     "workers_dev": true,
     "vars": {
@@ -33,11 +40,25 @@
     // namespace_id is account-wide, so dev and production use different ones to
     // keep their counters apart. Redeclared in env.production below — envs
     // don't inherit top-level keys.
+    //
+    // SOLANA_RPC_READ_LIMIT / SOLANA_RPC_SEND_LIMIT: per-IP limits on the
+    // browser's Solana relay (worker/src/tools/shared/handlers/solanaRpc.js),
+    // reads and sendTransaction counted apart.
     "ratelimits": [
         {
             "name": "WORKER_CALLER_CEILING",
             "namespace_id": "1001",
             "simple": { "limit": 300, "period": 60 }
+        },
+        {
+            "name": "SOLANA_RPC_READ_LIMIT",
+            "namespace_id": "1003",
+            "simple": { "limit": 120, "period": 60 }
+        },
+        {
+            "name": "SOLANA_RPC_SEND_LIMIT",
+            "namespace_id": "1005",
+            "simple": { "limit": 20, "period": 60 }
         }
     ],
     // Durable Objects:
@@ -112,6 +133,16 @@
                     "name": "WORKER_CALLER_CEILING",
                     "namespace_id": "1002",
                     "simple": { "limit": 300, "period": 60 }
+                },
+                {
+                    "name": "SOLANA_RPC_READ_LIMIT",
+                    "namespace_id": "1004",
+                    "simple": { "limit": 120, "period": 60 }
+                },
+                {
+                    "name": "SOLANA_RPC_SEND_LIMIT",
+                    "namespace_id": "1006",
+                    "simple": { "limit": 20, "period": 60 }
                 }
             ],
             "durable_objects": {
@@ -141,16 +172,17 @@
     },
     "triggers": {
         "crons": [
-            // 6-hourly batch tick. scheduled() runs OUI notifier, DC purchase, and
-            // IoT/Mobile fees at hour % 6 === 0 (00/06/12/18 UTC) and the multi-gateway
-            // OUI cache at 00:00.
+            // 6-hourly batch tick. scheduled() runs OUI notifier, DC purchase,
+            // IoT/Mobile fees and the multi-gateway last-seen record at
+            // hour % 6 === 0 (00/06/12/18 UTC) and the multi-gateway OUI cache at 00:00.
             "0 0,6,12,18 * * *", // UTC at 00/06/12/18
             // Fast tick. Branched on in scheduled() against FAST_CRON: the Vote
             // snapshot/history poll (so viewers read cached data and never hit
             // the RPC), the mobile-onboard agent-artifact purge, and the
             // hnt-price snapshot refresh (the backstop that keeps
-            // /hnt-price/current warm when nobody is on the WebSocket). The
-            // 6-hourly tasks do NOT run on this tick.
+            // /hnt-price/current warm when nobody is on the WebSocket), and the
+            // council-emissions indexer (HIP-149 council emissions and where the
+            // HNT goes). The 6-hourly tasks do NOT run on this tick.
             "*/15 * * * *"
         ]
     },

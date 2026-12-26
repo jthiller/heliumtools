@@ -20,7 +20,9 @@ Entry: `index.js` → `handlers/`.
 **Services:**
 - `decode.js` — Manual Borsh decoders for PositionV0, DelegatedPositionV0,
   RegistrarV0, DaoEpochInfoV0, SubDaoEpochInfoV0. No Anchor dependency in
-  worker; offsets verified against helium-program-library master.
+  worker; offsets verified against helium-program-library (re-checked
+  2026-12-10 on `develop`, the deployed branch: the fields that release added
+  to `Registrar` and `DaoEpochInfoV0` come after everything decoded here).
 - `discovery.js` — Helius DAS `searchAssets` with `tokenType: "fungible"`
   and a server-side `grouping` filter on the HNT position collection PDA.
   Position NFTs are SPL tokens (decimals=0, supply=1), so Helius
@@ -36,7 +38,10 @@ Entry: `index.js` → `handlers/`.
   in sync with voter-stake-registry; if a third consumer appears, hoist them to
   a shared lib.
 - `cache.js` — KV read-through for registrar (24h), DAO (24h), past-epoch
-  DaoEpochInfoV0 (30d — immutable). `batchCachedAccounts` avoids
+  DaoEpochInfoV0 (30d: the fields decoded here are fixed once the epoch
+  closes, but claims keep writing its last field,
+  `delegation_rewards_claimed`, which must never be read from this cache).
+  `batchCachedAccounts` avoids
   per-account fan-out by collapsing N-sequential RPCs into one
   getMultipleAccounts call.
 
@@ -75,7 +80,12 @@ the first ~10 days after Solana migration.
 
 ### Pending delegation rewards (post HIP-138/141)
 `claim_rewards_v1` reads `DaoEpochInfoV0` (not `SubDaoEpochInfoV0`) and
-pays in HNT (not DNT). For each unclaimed epoch `e`:
+pays in HNT (not DNT). Since helium-sub-daos 0.2.53 (on mainnet 2026-12-10) it
+also writes it: each claim adds the position's reward for the epoch to the
+account's `delegation_rewards_claimed`, after capping it at what is left of
+`delegation_rewards_issued`. So the program takes `dao_epoch_info` as `mut`,
+and `txBuilder.js` must pass it writable: a read-only key fails with Anchor
+`ConstraintMut` (2000). For each unclaimed epoch `e`:
 
 ```
 share = position_vehnt(epoch_start_ts) * dao_epoch_info[e].delegation_rewards_issued
@@ -86,6 +96,22 @@ Unclaimed epochs are `(last_claimed_epoch, current_epoch)` minus bits set
 in `claimed_epochs_bitmap`. v1 response flags `pendingRewardsApprox:
 "current-vehnt"` — for Cliff lockups we approximate historical veHNT with
 the current value. Error is usually < 1% for recent epochs.
+
+`computePendingRewards` does not apply the `delegation_rewards_claimed` cap.
+The shares of an epoch normally sum to no more than what was issued, so the
+cap only trims rounding dust for an epoch's last claimers. The same release
+replaced the account constraint `delegation_rewards_issued > 0` with
+`epoch >= HNT_EPOCH` (20117, the first epoch paid through `claim_rewards_v1`;
+`EpochTooEarly` below it). An epoch that issued no delegation rewards is
+therefore claimable now and pays zero, and a claim whose payout is zero
+returns before the circuit breaker. `claim.js` does not filter by epoch, so a
+transaction that includes an epoch below `HNT_EPOCH` fails as a whole, as it
+did under the old constraint.
+
+Checked 2026-12-10 on mainnet by simulation, for a position with two unclaimed
+epochs: the transaction `/claim` built with `dao_epoch_info` read-only failed
+with `ConstraintMut`; the same transaction with it writable succeeded, and
+what it paid equalled `/positions`' pending figure to the bone.
 
 **Two gates zero a v1 epoch's payout** — `claim_rewards_v1` enforces both,
 so an estimate that ignores them over-reports (the estimate must match what
@@ -124,8 +150,12 @@ is not open to us. Therefore:
 
 - Worker **builds unsigned** `VersionedTransaction`s with the user's
   wallet as both `position_authority` and `payer`.
-- Frontend signs via `@solana/wallet-adapter-react`'s `useWallet()` and
-  broadcasts via `Connection.sendRawTransaction`.
+- Frontend signs and sends via `@solana/wallet-adapter-react`'s
+  `useWallet().sendTransaction` (the wallet's own sign-and-send, or
+  `Connection.sendRawTransaction` through the Worker's `/shared/solana-rpc`
+  relay for wallets without one), then `confirmAndVerify` from
+  `dc-mint/solanaUtils.js`, which throws with the failing log line if a claim
+  failed on-chain.
 - If the queried wallet ≠ connected wallet, the UI hides Claim and shows
   a helium.vote deep-link instead.
 
@@ -140,6 +170,9 @@ is not open to us. Therefore:
 
 ## References
 
+In helium-program-library, read on `develop`: it is the deployed branch, and
+`master` trails it until a release PR merges.
+
 - `programs/voter-stake-registry/src/state/{position,voting_mint_config}.rs`
 - `programs/helium-sub-daos/src/state.rs`
 - `programs/helium-sub-daos/src/instructions/delegation/claim_rewards_v1.rs`
@@ -148,6 +181,8 @@ is not open to us. Therefore:
 ## WebMCP
 
 The /ve-hnt page registers the agent tool `get-vehnt-positions` (fetches positions and drives the page input so the UI shows the same analysis) from `pages/public/src/ve-hnt/webmcpTools.js`; claiming stays wallet-signed. Framework: `pages/public/src/webmcp/CLAUDE.md`.
+
+The agent analysis callback shares the page's own load, so one positions fetch serves both the UI and the result. Its execution signal ends only the agent's wait (`raceAbort` in `lib/abort.js`): a cancelled call rejects at once while the page's load finishes and renders, so an agent cancel never leaves the page on an abort error. An already-cancelled invocation does not change the wallet input.
 
 ## Landing preview
 

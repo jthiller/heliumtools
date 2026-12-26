@@ -13,7 +13,7 @@
 import { TONES } from "./tones.js";
 
 export default {
-  tone: TONES.holders[1],
+  tone: TONES.holders[0],
   prints: [
     { id: "delegated", src: { file: "position-delegated-narrow.png", rect: { x: 22, y: 14, w: 360, h: 222 } }, out: 620, x: 63, y: 76, w: 80, r: 4, z: 1 },
     { id: "summary", src: { file: "summary-narrow.png", rect: { x: 22, y: 24, w: 360, h: 118 } }, out: 720, x: 46, y: 36.5, w: 88, r: -2.5, z: 2 },

@@ -107,7 +107,7 @@ export const TYPE = {
   display:
     "Headlines are Figtree Black in title case, ending in a period, 0.95 leading, −2.5% tracking, with one clause set in Helium Purple.",
   headings: "Headings are Figtree SemiBold with −2% tracking.",
-  body: "Body is Figtree Regular at 18 px. Eyebrows and labels are uppercase with +8% tracking.",
+  body: "Body is Figtree Regular at 18\u00a0px. Eyebrows and labels are uppercase with +8% tracking.",
   poster: "Panchang Extrabold appears only on posters, for super-sized display.",
   specimen: { lead: "A Network Built by People,", accent: "Not Towers.", body: "The Helium Network. It's already in your pocket." },
 };

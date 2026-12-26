@@ -10,9 +10,9 @@ October 2026 and set these rules; don't revert them without asking:
 - No "Open tool" CTA, pill or arrow. The card is the affordance.
 - The "New" badge is straight (never tilted) and sits in the same slot on
   every card. Recurring elements stay in one place card to card.
-- Only the three most recently added tools carry "New" (today Mobile WiFi
-  Onboarding, HNT Price API and Brand Guidelines); a new tool takes it from
-  the oldest of the three.
+- Only the three most recently added tools carry "New" (today LoRaWAN
+  Traffic Map, Helium IoT API and Hotspot Manufacturer Map); a new tool takes
+  it from the oldest of the three.
 - No meta labels on the page (direction names, counts, designer notes).
 - Dark grounds are clearly colored mid-tone fields, not near-black tints.
 - The page opens on a compact header on the page background (no shader or
@@ -24,17 +24,19 @@ October 2026 and set these rules; don't revert them without asking:
 - Heading rows carry section-colored rules (from exploration D) so wrapped
   sections read as groups, and a mouse moving over a card nudges its prints
   (parallax) on top of the hover fan.
+- The cards are the default view. A visitor can switch to a text-only list
+  (below, "List view"); the cards' rules above are not relaxed for it.
 
 | File | Role |
 |---|---|
 | `sections.js` | The tool list as plain data (section `id`, title, description → `tools`, each with `slug`, name, description, href, badge, `featured`, `disabled`, `hidden`). `SECTIONS` is the visible list (hidden tools dropped); its order is the card order. Also `placeCards(cols)`, where every card lands, `headingSlots(cols)`, the heading-row slots (rule, join, label), and `runningHeads(cols)`, the cards that get a running head. Read by the page and by the bake's palette and layout checks. |
-| `../Landing.jsx` | The page: the compact header, the card grid, `ToolCard`. |
+| `../Landing.jsx` | The page: the compact header with the Cards / List switch, the card grid (`ToolGrid`, `ToolCard`) and the list view (`ToolList`, `ToolRow`). |
 | `previews/<slug>.js` | One tool's composition: `tone` + `prints` (+ `featured` for a featured card). Schema in `previews/index.js`. |
 | `previews/index.js` | slug → config registry, and the schema/composition rules. |
 | `previews/tones.js` | The ground palette (OKLCH-derived, each tone with its `hue`, `null` for the neutral stone), `SECTION_RULES` (each section's rule color) and `DESC_INK`. |
 | `previews/layout.js` | Stage geometry: `STAGE_RATIO`, `FEATURED_RATIO`, `TOP_MARGIN`, `fan()` (hover pose), `topEdge()`, and the mouse parallax (`PARALLAX`, `depthOf()`, `hoverTop()`). Shared with the bake lint. |
 | `ToolPreview.jsx` | Renders the stage and prints as `<figure><picture>`; a featured card gets its wide stage too. |
-| `landing.css` | Grid, card, frames, hover, dark mode, reduced motion. |
+| `landing.css` | Grid, card, frames, hover, dark mode, reduced motion; the list view (`.tl-*`). |
 | `../../assets/previews/<slug>/<id>-<light\|dark>.webp` | Baked prints (committed; Vite fingerprints them). |
 | `scripts/tool-previews/` | The capture → bake → shoot kit. Its README covers the workflow. |
 
@@ -113,8 +115,8 @@ works the slots out from `placeCards(cols)`; Landing.jsx marks each slot
 `tc-line-N`, `tc-join-N` and `tc-run-N` per column count, and `landing.css`
 picks the set for the grid's width (a named size container, `tc-grid`, at the
 same 954px / 630px thresholds as the column count). Today the running heads
-are Mint Data Credits, Reward Claimer and veHNT Positions at 3 columns and
-Hotspot Map at 2; the bake lists them. The order is set by where the featured
+are Mint Data Credits and Hotspot Manufacturer Map at 3 columns, and Hotspot
+Manufacturer Map, L1 Migration and Helium IoT API at 2; the bake lists them. The order is set by where the featured
 cards fit and by the palette, so don't reorder just to dodge a running head.
 A new section needs a `SECTION_RULES` entry keyed by its `id` (without one its
 rule falls back to the border color).
@@ -124,6 +126,64 @@ region named by its h2 and described by the description under it, with
 `display: contents` so its cells are the grid's items (current browsers keep
 a `display: contents` element's role and name). DOM order is reading order: a
 section's heading, then its cards.
+
+## List view
+
+Added November 2026 after a returning visitor reported that the cards made the
+page slower to scan: at 1440 × 900 the card page ran 3.9 screens with two of
+fifteen tools on the first one, and the stage took 66–75% of every card. The
+list is for a visitor who comes to find a tool they know; the cards stay the
+default because they show a newcomer what each tool is. Measured the same way,
+the list runs 1.4 screens with thirteen of fifteen tool names on the first one
+(3 screens against the cards' 9.4 on a 375 × 812 phone).
+
+- **The switch.** `ViewSwitch` in Landing.jsx: two toggle buttons ("Cards",
+  "List", each with a heroicon drawn at 14px) in a `role="group"` labelled "Show tools
+  as", the current view `aria-pressed`. It sits in the page header's row,
+  right-aligned on the lede's last line; where the row is too narrow it wraps
+  under the lede, left-aligned. Styled like the site's other segmented
+  controls (border on the group, `bg-surface-inset` on the pressed button).
+- **The choice** is kept in `localStorage` under
+  `heliumtools:landing:view:v1` (`"cards"` or `"list"`), read once on mount
+  through `lib/utils.js`'s safe helpers. Anything else, or storage that
+  throws, means cards. It never leaves the browser.
+- **What the list shows.** The same `SECTIONS`, in the same order: each
+  section's title (mono capitals in the page eyebrow's type, both from
+  Landing.jsx's `EYEBROW` classes, under the section's colored rule from
+  `SECTION_RULES`), then one row per tool with its name
+  (`font-display` 15.5px/600), its badge (a bordered mono pill in the same
+  slot after the name's last word), and its full description (13px/1.45,
+  secondary ink, never shortened). Section descriptions are left out. The
+  whole row is the link, named by its `<h3>` and described by its description
+  like a card; a `disabled` tool is a plain block. Theme tokens only: no
+  tones, no prints (`ToolPreview` isn't rendered, so no print is fetched).
+- **Row spacing.** A row's own padding (10px, 11px on phones) spaces the
+  rows, which leaves 20px between one tool's description and the next tool's
+  name: more than a line of text. The owner asked for this after the first
+  version (14px), where a column read as one run of text; don't tighten it to
+  fit more rows on a screen. The hover ground fills that padding and reaches
+  10px past the text on each side.
+- **Contrast.** Description, badge and section-name ink is the secondary
+  token, 4.59:1 on the page background in light. The hover ground (content
+  ink at 5%) would take that to about 4.2:1, so a hovered row's description
+  and badge step up to content ink at 70%. Keep the two in step if either
+  changes. Each section's `<ul>` carries `role="list"` because Safari drops
+  list semantics once the markers are off.
+- **Layout.** `.tl-list` is CSS multi-column: `columns: 3 294px` with a 36px
+  gap. 294px is a comfortable measure for the descriptions; it gives three
+  columns from 954px, where the card grid also goes to three, and two from
+  624px (the grid's two start at 630px). Nothing depends on the two agreeing.
+  A section never splits (`break-inside: avoid`) and the browser balances the
+  columns; today that is Wallet + Network Operators, Hotspot Operators, then
+  HNT Holders + Developers + Governance + Brand. A single column stops at 504px, like the
+  cards'. The list's top margin is the card grid's heading break (the shared
+  `--tc-break`), so the first rules sit on the same line in both views.
+- **Nothing per tool.** The list reads `sections.js` only. Adding, renaming,
+  hiding or reordering a tool or section needs no list work, no capture and
+  no bake. Only one view is in the DOM at a time, so the two share the
+  `tool-<slug>-name` / `-desc` and `section-<id>` ids.
+- The kit's `shoot.mjs` and every capture script open the page with empty
+  storage, so they always get the cards.
 
 ## Featured cards
 
@@ -144,8 +204,11 @@ Featured cards constrain the order. A featured card that reaches a row with one
 column left wraps to the next row and leaves a hole, so `placeCards(cols)`
 mirrors CSS grid's placement and the bake fails on any empty cell before the
 last row at 3 or 2 columns. Today Add a Hotspot sits third in its section
-(after Mobile WiFi), which fills every row at 3 columns and leaves only the last
-cell empty at 2.
+(after Mobile WiFi), so no featured card wraps. Seventeen cards take nineteen
+cells, so at both 2 and 3 columns every row fills but the last, which holds
+Brand Guidelines alone. A card added anywhere ahead of Add a Hotspot
+shifts it one cell and makes it wrap at 2 columns, which is one reason LoRaWAN
+Traffic Map went in after it, at the end of the Hotspot section.
 
 ## Palette
 
@@ -156,15 +219,49 @@ through one grid, that includes cards of different sections that share a row
 or sit above one another. Each tone carries the OKLCH `hue` it was generated
 at, and **the bake checks every adjacency at 3, 2 and 1 columns** on the
 `placeCards` layout, featured spans included (and that each hued ground
-measures its declared hue); it exits 1 and names the pair on a violation. The Hotspot section has six tools
-and four hues; IoT Setup/Reward Claimer and Mobile WiFi/Hotspot Map share a hue
-at two shade steps because those pairs never touch. The stone tone (Buy Data
+measures its declared hue); it exits 1 and names the pair on a violation. The Hotspot section has eight tools
+and four hues; IoT Setup/Reward Claimer, Mobile WiFi/Hotspot Map, Add a
+Hotspot/LoRaWAN Traffic Map and Update Hotspot Location/Hotspot Manufacturer Map
+share a hue at two shade steps because those pairs never touch. The stone tone (Buy Data
 Credits, hidden for now) is neutral (`hue: null`, chroma under .012): it has
 no hue to see, so it is
 exempt from the hue step and stands apart from any neighbour by being
 colorless. The bake holds a neutral to that (every ground stop under chroma
 .02) and fails if two neutrals ever touch. Adding, removing or reordering
 tools in `sections.js` moves every later card; run the bake.
+
+The wheel is now full: seven arcs (Wallet 8, Hotspot 44–168,
+Governance 180, Network 195–228, Developers 240–270, Holders 300–330,
+Brand 342). Governance's one card took the last gap wide enough to stand apart
+(14° from jade, 15° from teal, neither of which it touches) because a fourth
+HNT Holders card had no hue that kept 30° from every neighbour.
+
+Developers became a section in December 2026 (the owner's call), holding the
+HNT Price API, which moved out of HNT Holders, and the new Helium IoT API. No
+arc was free for it, so the blue-to-magenta range between Network's cyan (228)
+and Brand's orchid (342) was re-spaced to hold two sections. Its four cards run
+one after another on the page and every pair of them touches at some width
+(side by side, stacked at 3 columns or stacked at 2), so they need four hues
+30° apart: 240 and 270 for Developers, 300 and 330 for Holders, which leaves
+12° at each end (to cyan and to orchid, neither of which they touch). Each tone
+was regenerated at its new hue from the L and C of the one it replaced; only
+veHNT Positions visibly changed color (indigo to magenta), the others moved 4
+to 6°. With Brand last, Holders has to come first of the four: Developers ahead of it
+puts Holders' magenta against Brand's orchid at 2 or 3 columns, and Governance
+ahead of it puts Council Emissions' sea green against LoRaWAN Traffic Map's jade
+at 2. Developers and Governance could trade places. LoRaWAN Traffic Map took a second
+jade step (168) at the end of the Hotspot section for the same kind of reason:
+as a third Network Operators card it would touch both the teal (195) and the
+cyan (228) card at some width, and nothing inside that arc keeps 30° from
+both. Hotspot Manufacturer Map, added after it in December 2026, had only hues
+105 to 138 left inside the section's arc (its neighbours are jade, orange, amber,
+magenta and azure at the three widths), so it is a second green step at 130. All
+four Hotspot hues now have two steps. The next new tool will need a third step of a
+hue or a second step in another section, placed where its twins never touch,
+or a re-spacing; search the placements with the bake's
+neighbour check rather than guessing. The sea green's dark grounds sit at
+chroma ~.09, under the usual .10, because that is all sRGB holds at that
+lightness and hue.
 
 Light grounds are pastels with same-hue dark ink. Dark grounds are clearly
 colored mid-dark fields (L .45–.54, C .10–.15), not near-blacks: warm darks stay

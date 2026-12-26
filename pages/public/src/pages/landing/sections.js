@@ -8,7 +8,7 @@
 // Section: { id, title, description, tools }. `id` names the section's region
 // (its h2's id). Tool: { slug, name, description, href, badge, featured?,
 // disabled? }. `badge: "New"` marks the three most recently added tools only
-// (today Mobile WiFi Onboarding, HNT Price API and Brand Guidelines): a new
+// (today LoRaWAN Traffic Map, Helium IoT API and Hotspot Manufacturer Map): a new
 // tool takes it from the oldest of the three. `featured`: the card spans two grid columns wherever the grid
 // has two or more (its preview config then needs a `featured` print set).
 // `disabled`: shown as a plain, unfocusable "Coming Soon" card. `hidden`: left
@@ -16,9 +16,11 @@
 //
 // The order is also the layout: a featured card that reaches the end of a row
 // with only one column left wraps to the next row and leaves a hole, which the
-// bake reports. Add a Hotspot sits third in its section for that reason: at
-// three columns every row fills, and the palette's neighbour rule holds at 3,
-// 2 and 1 columns.
+// bake reports. Add a Hotspot sits third in its section for that reason: no
+// featured card wraps, and the palette's neighbour rule holds at 3, 2 and 1
+// columns. A card added ahead of Add a Hotspot would make it wrap at two columns.
+// Seventeen cards take nineteen cells, so at two and at three columns the last
+// row holds one card, Brand Guidelines.
 
 const ALL_SECTIONS = [
   {
@@ -90,7 +92,7 @@ const ALL_SECTIONS = [
         description:
           "Convert a WiFi network into a Helium Mobile Hotspot. Register it on-chain, retrieve RadSec certificates, and manage onboarded networks.",
         href: "/mobile-onboard",
-        badge: "New",
+        badge: null,
       },
       {
         slug: "multi-gateway",
@@ -125,21 +127,29 @@ const ALL_SECTIONS = [
         href: "/hotspot-map",
         badge: null,
       },
+      {
+        slug: "lorawan-traffic",
+        name: "LoRaWAN Traffic Map",
+        description:
+          "See where LoRaWAN traffic lands on Helium. Every Hotspot that delivered packets in the last 1, 7, or 30 days, colored by the network operator (OUI) that received them.",
+        href: "/lorawan-traffic",
+        badge: "New",
+      },
+      {
+        slug: "hotspot-manufacturers",
+        name: "Hotspot Manufacturer Map",
+        description:
+          "See active Helium Hotspots by manufacturer. One dot for each active LoRaWAN Hotspot with a location, updated daily.",
+        href: "/hotspot-manufacturers",
+        badge: "New",
+      },
     ],
   },
   {
     id: "hnt-holders",
     title: "HNT Holders",
-    description: "Tools for HNT stakers, voters, and integrators",
+    description: "Tools for HNT stakers and voters",
     tools: [
-      {
-        slug: "hnt-price",
-        name: "HNT Price API",
-        description:
-          "A public, keyless price API. Live market price plus the on-chain oracle price the Data Credits mint pays, over HTTP, WebSocket, or SSE.",
-        href: "/hnt-price",
-        badge: "New",
-      },
       {
         slug: "ve-hnt",
         name: "veHNT Positions",
@@ -158,6 +168,50 @@ const ALL_SECTIONS = [
     ],
   },
   {
+    // After HNT Holders, not before it: with Brand last, any order that puts
+    // Developers or Governance ahead of Holders sets Holders' magenta against
+    // Brand's orchid, or Council Emissions' sea green against LoRaWAN Traffic
+    // Map's jade, at some width (previews/tones.js). The bake checks the order.
+    id: "developers",
+    title: "Developers",
+    description: "Public APIs to build on, no key required",
+    tools: [
+      {
+        slug: "hnt-price",
+        name: "HNT Price API",
+        description:
+          "A public, keyless price API. Live market price plus the on-chain oracle price the Data Credits mint pays, over HTTP, WebSocket, or SSE.",
+        href: "/hnt-price",
+        badge: null,
+      },
+      {
+        slug: "iot-api",
+        name: "Helium IoT API",
+        description:
+          "Live documentation for the public IoT API. Find active Hotspots by name or area, read LoRaWAN traffic by operator, and draw modeled coverage, with every sample run in your browser.",
+        href: "/iot-api",
+        badge: "New",
+      },
+    ],
+  },
+  {
+    // Its own section: Governance takes the free gap between jade (166) and
+    // teal (195), and its card never touches either.
+    id: "governance",
+    title: "Governance",
+    description: "Follow Helium governance on chain",
+    tools: [
+      {
+        slug: "council-emissions",
+        name: "Council Emissions",
+        description:
+          "Every HNT emission to the five HIP-149 Advisory Council seats, and where that HNT went next: held, swapped, staked, or sent to an exchange.",
+        href: "/council-emissions",
+        badge: null,
+      },
+    ],
+  },
+  {
     id: "brand",
     title: "Brand",
     description: "Logos and usage rules for the Helium marks",
@@ -168,7 +222,7 @@ const ALL_SECTIONS = [
         description:
           "The official Helium, HeliumOS, and Plus logos in SVG and PNG at stable direct-link URLs, with the rules for using the roundel correctly.",
         href: "/brand",
-        badge: "New",
+        badge: null,
       },
     ],
   },

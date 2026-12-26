@@ -26,7 +26,7 @@ export const TOOL_CATALOG = [
     entry: "spa",
     title: "Wallet Dashboard",
     summary:
-      "Read-only overview of any Helium wallet (Solana base58 address): token balances with USD values, Hotspot fleet with locations and on-chain onboard dates, IoT connectivity (latest reported day) and 30-day delivered messages per Hotspot and per operator (OUI), Mobile Hotspot activity (daily data-transfer HNT, users served, bans, and WiFi health: heartbeats in the last 60 minutes, speedtests; live while the tab is visible), unclaimed rewards, governance positions, and recent transactions. No wallet connection needed.",
+      "Read-only overview of any Helium wallet (Solana base58 address): token balances with USD values, Hotspot fleet with locations and on-chain onboard dates, IoT connectivity and traffic, Mobile activity, unclaimed rewards, governance, and recent transactions. Lists accept offset/limit; follow pagination.nextOffset for every page. IoT health filters each page after paging the full IoT fleet, so an empty matching page can still have a nextOffset. Mobile issue filters before paging. aggregateScope identifies page totals versus fleet totals. No wallet connection needed.",
     tools: [
       "open-wallet-dashboard",
       "get-wallet-summary",
@@ -52,7 +52,7 @@ export const TOOL_CATALOG = [
     entry: "spa",
     title: "Hotspot Reward Claimer",
     summary:
-      "Look up any Hotspot by entity key or list a wallet's Hotspots, view pending IOT/MOBILE/HNT rewards, and issue permissionless, treasury-subsidized claim transactions — no wallet connection needed.",
+      "Look up a Hotspot or a wallet's Hotspots and view pending IOT/MOBILE/HNT rewards. claim-hotspot-rewards broadcasts real, treasury-subsidized transactions and is marked consequential; only execute when the user requests a claim. No wallet connection needed.",
     tools: [
       "lookup-hotspot",
       "get-hotspot-rewards",
@@ -84,6 +84,14 @@ export const TOOL_CATALOG = [
     tools: ["list-vote-proposals", "get-vote-details", "get-voter-history", "open-vote"],
   },
   {
+    path: "/council-emissions",
+    entry: "spa",
+    title: "HIP-149 Council Emissions",
+    summary:
+      "HNT minted for the five HIP-149 Advisory Council seats, every daily emission to each seat wallet, and where each emission went (held, swapped, sent to an exchange, locked in veHNT, followed through other wallets), with FIFO attribution and transaction links.",
+    tools: ["get-council-emissions", "get-council-seat-emissions", "get-council-distribution-runs", "open-council-emissions"],
+  },
+  {
     path: "/dc-mint",
     entry: "spa",
     title: "Mint Data Credits",
@@ -104,7 +112,7 @@ export const TOOL_CATALOG = [
     entry: "spa",
     title: "IoT Hotspot Setup",
     summary:
-      "Onboard a Helium IoT Hotspot: connect over Bluetooth (requires a human at the machine), view diagnostics, configure WiFi, and register on-chain. Fee lookups and Hotspot status checks are open to agents; BLE steps are human-only.",
+      "Onboard a Helium IoT Hotspot: connect over Bluetooth (requires a human at the machine), view diagnostics, configure WiFi, and register on-chain in full (through the maker) or data-only mode, a choice that is permanent once the Hotspot is issued. The fee lookup is open to agents; the Bluetooth, mode choice and wallet steps are human-only.",
     tools: ["get-iot-onboard-fees"],
   },
   {
@@ -140,6 +148,30 @@ export const TOOL_CATALOG = [
     tools: ["map-wallet-hotspots", "map-hotspots", "get-hotspot-onboard-dates"],
   },
   {
+    path: "/lorawan-traffic",
+    entry: "spa",
+    title: "LoRaWAN Traffic Map",
+    summary:
+      "Network-wide map of Helium LoRaWAN (IoT) traffic: every Hotspot that delivered packets in the last 1, 7 or 30 full UTC days, colored by the network operator that received them. Operators are identified by OUI (the ID an operator registers on Helium) and named where Helium's well-known list has a name. Read network and per-operator totals, list the Hotspots delivering for one operator, or set the map's operators, time range and packet range. Filters live in the URL (?window=7d&ouis=12,492&min=100&max=5000). Data is rebuilt daily; no wallet.",
+    tools: ["get-lorawan-traffic-summary", "show-lorawan-traffic", "get-operator-hotspots"],
+  },
+  {
+    path: "/hotspot-manufacturers",
+    entry: "spa",
+    title: "Hotspot Manufacturers",
+    summary:
+      "Map of every active, located Helium IoT Hotspot, one dot each, colored by manufacturer: the on-chain collection the Hotspot was issued into, which can also be a distributor or a program. CalChip Connect is counted with RAKwireless, and Migrated Helium Hotspot with Helium Inc. Active means connected to a Helium packet router during the most recent reported UTC day. Read the count per manufacturer, count manufacturers inside a bounding box, or set the map's manufacturers, type (full or data-only), traffic filter and area. Filters and camera live in the URL (?makers=2,13&type=full&at=51.5,-0.13,9). Updated daily; no wallet.",
+    tools: ["get-hotspot-manufacturers", "show-hotspot-manufacturers", "count-manufacturers-in-area"],
+  },
+  {
+    path: "/iot-api",
+    entry: "spa",
+    title: "Helium IoT API",
+    summary:
+      "Live documentation for the public, keyless Helium IoT API at api-iot.heliumtools.org: search Hotspots by name, look one up by public key, list the Hotspots in an H3 cell, network stats, vector map tiles (density, modeled coverage, LoRaWAN traffic), modeled coverage lookups and delivered traffic by operator (OUI). Every sample on the page is a real request. Read the whole reference as data, call any documented endpoint, or list the active Hotspots inside a bounding box with their latitude and longitude. Read-only; no wallet.",
+    tools: ["get-iot-api-reference", "call-iot-api", "find-active-hotspots-in-area"],
+  },
+  {
     path: "/brand",
     entry: "spa",
     title: "Brand Guidelines",
@@ -152,7 +184,7 @@ export const TOOL_CATALOG = [
     entry: "spa",
     title: "L1 Migration",
     summary:
-      "Migrate a legacy Helium L1 account to Solana by broadcasting its pre-signed migration transactions. Accepts Helium B58 or Solana base58 addresses; safe to re-run (already-migrated wallets report as such).",
+      "Derive legacy Helium and Solana addresses, or migrate an L1 account by broadcasting its pre-signed transactions. migrate-l1-wallet is consequential and requires user intent. Accepts either address encoding; already-migrated wallets report as such.",
     tools: ["derive-helium-addresses", "migrate-l1-wallet"],
   },
 ];

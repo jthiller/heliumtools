@@ -2,9 +2,10 @@
 // no other section uses, and each tool in it takes the next step:
 //
 //   Wallet   rose 8           Network  teal 195, cyan 228, neutral stone
-//   Hotspot  orange 48, amber 80, green 134, jade 166, then orange 44 and
-//            amber 75 as second shade steps     Holders  azure 244, indigo 276,
-//            violet 306                         Brand    orchid 342
+//   Hotspot  orange 48, amber 80, green 134, jade 166, then orange 44,
+//            amber 75, jade 168 and green 130 as second shade steps
+//   Holders  violet 300, magenta 330   Developers  azure 240, indigo 270
+//   Governance  sea green 180          Brand       orchid 342
 //
 // `hue` is the OKLCH hue a tone was generated at; `null` marks a neutral (no
 // visible hue). Every card flows through one grid in ../sections.js order (3
@@ -16,10 +17,12 @@
 // (it differs by chroma, not hue), but two neutrals may never touch.
 // scripts/tool-previews/bake.mjs checks every adjacency at all three widths,
 // that each hued ground measures its declared `hue`, and that a neutral's
-// grounds stay under chroma .02. The Hotspot section has six tools and
-// four hues, so two pairs share a hue at a second shade step: IoT Setup and
-// Reward Claimer, Mobile WiFi and Hotspot Map. Neither pair touches at any
-// width; reordering sections.js can change that, and the bake will say so.
+// grounds stay under chroma .02. The Hotspot section has eight tools and
+// four hues, so four pairs share a hue at a second shade step: IoT Setup and
+// Reward Claimer, Mobile WiFi and Hotspot Map, Add a Hotspot and LoRaWAN
+// Traffic Map, Update Hotspot Location and Hotspot Manufacturer Map. No pair
+// touches at any width; reordering sections.js can change that, and the bake
+// will say so.
 //
 // Tokens, per theme:
 //   g1 → g2  the ground gradient (top → bottom)
@@ -108,33 +111,80 @@ const HOTSPOT = [
     light: { g1: "#FFDDAF", g2: "#F9CA87", glow: "#FFF5E8", ink: "#362200", shade: "132 90 15" },
     dark: { g1: "#7E5401", g2: "#8D5E02", glow: "#B37903B3", ink: "#FFF9F2", shade: "24 13 0" },
   },
-];
-
-const HOLDERS = [
   {
-    // azure (HNT Price API)
-    hue: 244,
-    light: { g1: "#D2E8FB", g2: "#B5D7F5", glow: "#F0F8FF", ink: "#002944", shade: "39 104 152" },
-    dark: { g1: "#005A8E", g2: "#026BA8", glow: "#148AD3B3", ink: "#F6FBFF", shade: "0 17 32" },
+    // jade, step 2 (LoRaWAN Traffic Map): 2° up from Add a Hotspot's jade, not
+    // down, because Update Hotspot Location's green (134) sits above this card
+    // at 3 columns and needs its 30°. Light grounds a shade deeper (L .912/.862,
+    // C .05/.07), dark ones a shade lighter (L .475/.525), since jade's dark
+    // ground is already at the family's floor. It never touches its twin, nor
+    // Council Emissions' sea green 12° away.
+    hue: 168,
+    light: { g1: "#C3EDDC", g2: "#A5E1C9", glow: "#EDFAF4", ink: "#002F21", shade: "5 117 88" },
+    dark: { g1: "#046D52", g2: "#007D5E", glow: "#009E78B3", ink: "#F3FDF8", shade: "0 20 12" },
   },
   {
-    // indigo (veHNT Positions)
-    hue: 276,
-    light: { g1: "#DBE1FE", g2: "#C4CDF9", glow: "#F4F6FE", ink: "#1E2248", shade: "84 93 156" },
-    dark: { g1: "#40469E", g2: "#4F56B7", glow: "#6873E1B3", ink: "#F9FAFF", shade: "10 12 37" },
+    // green, step 2 (Hotspot Manufacturer Map): the last card of the section, whose
+    // neighbours at the three widths leave only 105 to 138 in this arc.
+    hue: 130,
+    light: { g1: "#D4EBBE", g2: "#BEDE9F", glow: "#F2F9EB", ink: "#1B2D02", shade: "79 111 40" },
+    dark: { g1: "#466A12", g2: "#537723", glow: "#6D9D2DB3", ink: "#F7FCF3", shade: "8 19 0" },
+  },
+];
+
+// The blue-to-magenta range (cyan 228 up to orchid 342) holds two sections,
+// HNT Holders and Developers. Their four cards run one after another on the
+// page and all touch one another at some width (side by side, stacked at 3
+// columns, stacked at 2), so they need four hues 30° apart, and 240 / 270 /
+// 300 / 330 is the set that leaves the most room at both ends: 12° from Mint
+// Data Credits' cyan and 12° from Brand's orchid, neither of which they touch.
+const HOLDERS = [
+  {
+    // magenta (veHNT Positions). L and C per token are the midpoint of the
+    // violet below and Brand's orchid, as sea green was made from jade and teal.
+    hue: 330,
+    light: { g1: "#F5DCF2", g2: "#ECC6E7", glow: "#FDF4FC", ink: "#391836", shade: "130 76 126" },
+    dark: { g1: "#7B3277", g2: "#90408B", glow: "#B559AEB3", ink: "#FEF8FD", shade: "27 6 25" },
   },
   {
     // violet (L1 Migration)
-    hue: 306,
-    light: { g1: "#EBDEFA", g2: "#DDC9F4", glow: "#F9F5FF", ink: "#2F1C41", shade: "113 83 144" },
-    dark: { g1: "#66388E", g2: "#7947A5", glow: "#9961CDB3", ink: "#FBF9FF", shade: "21 8 32" },
+    hue: 300,
+    light: { g1: "#E8DFFC", g2: "#D9CAF7", glow: "#F8F5FF", ink: "#2C1D43", shade: "108 85 147" },
+    dark: { g1: "#603B93", g2: "#724AAA", glow: "#9164D3B3", ink: "#FBF9FF", shade: "19 9 34" },
+  },
+];
+
+const DEVELOPERS = [
+  {
+    // azure (HNT Price API)
+    hue: 240,
+    light: { g1: "#D1E9FA", g2: "#B2D8F4", glow: "#F0F8FF", ink: "#002A41", shade: "30 105 150" },
+    dark: { g1: "#005B88", g2: "#006DA1", glow: "#008CCEB3", ink: "#F6FBFF", shade: "0 17 31" },
+  },
+  {
+    // indigo (Helium IoT API)
+    hue: 270,
+    light: { g1: "#D8E2FE", g2: "#C0CFF9", glow: "#F3F6FE", ink: "#192348", shade: "77 95 157" },
+    dark: { g1: "#35499F", g2: "#435AB8", glow: "#5B77E2B3", ink: "#F8FAFF", shade: "7 13 37" },
+  },
+];
+
+const GOVERNANCE = [
+  {
+    // sea green (Council Emissions): the one free gap left on the wheel, 14° from
+    // jade and 15° from teal, neither of which it ever touches. Generated at
+    // h 180 from the midpoint of the jade and teal tones' L and C per token.
+    hue: 180,
+    light: { g1: "#CDF0E8", g2: "#B0E3D8", glow: "#EDFAF7", ink: "#002E27", shade: "1 116 101" },
+    dark: { g1: "#016759", g2: "#017768", glow: "#039885B3", ink: "#F2FDFA", shade: "0 20 16" },
   },
 ];
 
 const BRAND = [
   {
-    // orchid: >= 30° from L1 Migration's violet, the card before it, at every
-    // width. Wallet's rose is 26° away but they never touch.
+    // orchid: >= 30° from every card it touches: Council Emissions' sea green
+    // before it (162°), the Helium IoT API's indigo above it at 2 columns
+    // (72°) and the HNT Price API's azure above it at 3 (102°). Wallet's rose
+    // is 26° away and veHNT's magenta 12°, but it touches neither.
     hue: 342,
     light: { g1: "#FADCEE", g2: "#F2C5E0", glow: "#FFF3FA", ink: "#3C1730", shade: "137 74 115" },
     dark: { g1: "#833269", g2: "#99407C", glow: "#BF589DB3", ink: "#FFF8FC", shade: "29 5 21" },
@@ -151,11 +201,13 @@ export const SECTION_RULES = {
   wallet: { hue: 8, light: "#C8536F", dark: "#EF869B" },
   "network-operators": { hue: 210, light: "#0590A2", dark: "#00C0D7" },
   "hotspot-operators": { hue: 62, light: "#B96A00", dark: "#E5974C" },
-  "hnt-holders": { hue: 275, light: "#6875D8", dark: "#93A3FC" },
+  "hnt-holders": { hue: 315, light: "#A161BD", dark: "#CA91E3" },
+  developers: { hue: 255, light: "#3A81D7", dark: "#70ADFB" },
+  governance: { hue: 180, light: "#029583", dark: "#1DC5AE" },
   brand: { hue: 342, light: "#BA5799", dark: "#E288C2" },
 };
 
 // The description's ink strength per theme; must match landing.css --desc.
 export const DESC_INK = { light: 0.8, dark: 0.94 };
 
-export const TONES = { wallet: WALLET, network: NETWORK, hotspot: HOTSPOT, holders: HOLDERS, brand: BRAND };
+export const TONES = { wallet: WALLET, network: NETWORK, hotspot: HOTSPOT, holders: HOLDERS, developers: DEVELOPERS, governance: GOVERNANCE, brand: BRAND };

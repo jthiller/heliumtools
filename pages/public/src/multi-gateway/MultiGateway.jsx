@@ -6,6 +6,7 @@ import { VersionedTransaction } from "@solana/web3.js";
 import Header from "../components/Header.jsx";
 import StatusBanner from "../components/StatusBanner.jsx";
 import CopyButton from "../components/CopyButton.jsx";
+import MapZoomControl from "../components/MapZoomControl.jsx";
 import Tooltip from "../components/Tooltip.jsx";
 import DcMintModal from "../dc-mint/DcMintModal.jsx";
 import { DC_MINT as DC_MINT_KEY } from "../dc-mint/constants.js";
@@ -43,12 +44,16 @@ import {
   ArrowDownCircleIcon as ArrowDownCircleSolidIcon,
   ArrowUpCircleIcon as ArrowUpCircleSolidIcon,
 } from "@heroicons/react/24/solid";
-import MapGL, { NavigationControl, Source, Layer } from "react-map-gl/maplibre";
+import MapGL, { Source, Layer } from "react-map-gl/maplibre";
 import { DeckGL } from "@deck.gl/react";
 import { ScatterplotLayer } from "@deck.gl/layers";
+import { pauseWhileHidden } from "../lib/hiddenPause.js";
 import useDarkMode from "../lib/useDarkMode.js";
+import useMapCamera from "../lib/useMapCamera.js";
+import useMediaQuery from "../lib/useMediaQuery.js";
 import {
   connectSse,
+  disconnectSse,
   onWorkerEvent,
   reconnectSse,
   subscribePackets,
@@ -56,6 +61,7 @@ import {
 } from "./packetWorkerClient.js";
 import PacketScatter, { ColoredSelect, assignNetIdFamilies, swatchColorForNetId } from "./PacketScatter.jsx";
 import EventsBar from "./EventsBar.jsx";
+import { createListRefresher } from "./gatewayList.js";
 import { useWebMcpTools } from "../webmcp/useWebMcpTools.js";
 import { makeMultiGatewayTools } from "./webmcpTools.js";
 import SpectrumChart from "./SpectrumChart.jsx";
@@ -140,10 +146,17 @@ function useMultiGateway() {
   const [gateways, setGateways] = useState([]);
   const [gatewaysLoaded, setGatewaysLoaded] = useState(false);
   const [sseStatus, setSseStatus] = useState("connecting");
+  // The current list, for callbacks registered once: the stream's listener
+  // below and the page's agent tools.
+  const gatewaysRef = useRef(gateways);
+  gatewaysRef.current = gateways;
 
-  const refreshGateways = () =>
-    fetchGateways()
-      .then((data) => {
+  // The list's REST loads. Only the newest request's answer is applied, and
+  // the stream's requests for a reload are folded into one (gatewayList.js).
+  const [list] = useState(() =>
+    createListRefresher({
+      load: fetchGateways,
+      apply: (data) => {
         const now = Date.now();
         setGateways(
           data.gateways.map((g) => ({
@@ -157,25 +170,33 @@ function useMultiGateway() {
                 : null,
           })),
         );
-      })
-      .catch((err) => console.error("Failed to fetch gateways:", err))
-      .finally(() => setGatewaysLoaded(true));
+      },
+      onError: (err) => console.error("Failed to fetch gateways:", err),
+      onSettled: () => setGatewaysLoaded(true),
+    }),
+  );
 
-  // Initial REST load + refresh on visibility return. The worker's SSE
-  // keeps gateway state live even when the tab is backgrounded, but mobile
-  // browsers occasionally suspend the worker mid-stream — the resumed
-  // EventSource is dead without firing an error. Visibility return both
-  // refreshes the gateway list via REST and pokes the worker to rebuild
-  // its SSE connection from scratch so live updates resume.
+  // Initial REST load + refresh on visibility return. The worker's SSE keeps
+  // gateway state live for a while when the tab is backgrounded, then it is
+  // closed (hiddenPause.js), because every open stream keeps the hub Durable
+  // Object awake. Mobile browsers also occasionally suspend the worker
+  // mid-stream, and the resumed EventSource is dead without firing an error. So
+  // visibility return always refreshes the gateway list via REST and has the
+  // worker rebuild its SSE connection from scratch. After a pause the worker
+  // also loads what an open inspector missed (`missed_packets`).
   useEffect(() => {
-    refreshGateways();
-    const onVisible = () => {
-      if (document.visibilityState !== "visible") return;
-      refreshGateways();
-      reconnectSse();
+    list.refresh();
+    const stop = pauseWhileHidden({
+      onPause: disconnectSse,
+      onVisible: () => {
+        list.refresh();
+        reconnectSse();
+      },
+    });
+    return () => {
+      stop();
+      list.cancel();
     };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
   }, []);
 
   // SSE lives in the worker. Subscribe to its broadcast stream and apply
@@ -185,9 +206,20 @@ function useMultiGateway() {
     const off = onWorkerEvent((event) => {
       switch (event.type) {
         case "sse_status":
+          // What the stream sent before it opened, or while it was down,
+          // never arrives, a gateway_connect included. So each time it comes
+          // up, the list is read again.
+          if (event.status === "connected") list.refreshSoon();
           setSseStatus(event.status);
           break;
         case "gateway_connect":
+          // A mac the list doesn't have is a new gateway, or one the worker
+          // left out for being offline 30 days and that just came back. The
+          // event carries no public key or counts, so the row below is a
+          // nameless stand-in until the list is fetched again.
+          if (!gatewaysRef.current.some((g) => g.mac === event.mac)) {
+            list.refreshSoon();
+          }
           setGateways((prev) => {
             const existing = prev.find((g) => g.mac === event.mac);
             if (existing) {
@@ -250,7 +282,11 @@ function useMultiGateway() {
           break;
       }
     });
-    return off;
+    return () => {
+      off();
+      // The worker lives on after the page is left, and so would its stream.
+      disconnectSse();
+    };
   }, []);
 
   // Memoize derived counts so they are only recomputed when gateways changes,
@@ -272,7 +308,7 @@ function useMultiGateway() {
     };
   }, [gateways]);
 
-  return { gateways, summary, sseStatus, gatewaysLoaded };
+  return { gateways, gatewaysRef, summary, sseStatus, gatewaysLoaded };
 }
 
 // ---------------------------------------------------------------------------
@@ -692,6 +728,7 @@ function GatewayInspector({ mac, publicKey, region, ouiLookup, onClose }) {
   //   - replays an IDB snapshot (`cached_packets`) so the chart paints fast
   //   - resolves the subscribe promise with the authoritative network batch
   //   - streams live SSE-delivered packets as `subscribed_packet` broadcasts
+  //   - after a pause, sends what was missed as one `missed_packets` broadcast
   // We attach the per-session `_id` here on the main thread so React keys
   // stay stable (the worker has no notion of session id).
   useEffect(() => {
@@ -727,6 +764,15 @@ function GatewayInspector({ mac, publicKey, region, ouiLookup, onClose }) {
         const pkt = { ...event.packet, _id: ++idRef.current };
         setPackets((prev) => {
           const next = [...prev, pkt];
+          return next.length > MAX_PACKETS ? next.slice(-MAX_PACKETS) : next;
+        });
+        applyTracks(event.tracks);
+      } else if (event.type === "missed_packets") {
+        // The stream came back after a pause. These are added to what's shown,
+        // so the history collected so far, the filters and the tracks stay.
+        const added = tagPackets(event.packets);
+        setPackets((prev) => {
+          const next = [...prev, ...added];
           return next.length > MAX_PACKETS ? next.slice(-MAX_PACKETS) : next;
         });
         applyTracks(event.tracks);
@@ -1352,12 +1398,14 @@ const GatewayDetail = memo(function GatewayDetail({ ouiLookup, packets, loading,
 
 function GatewayMapModal({ gateways, onClose }) {
   const dark = useDarkMode();
+  const isMobile = useMediaQuery("(max-width: 767px)");
+  const mapBoxRef = useRef(null);
   const withCoords = useMemo(
     () => gateways.filter(hasValidLocation),
     [gateways],
   );
 
-  const [viewState, setViewState] = useState(() => {
+  const { viewState, setViewState, onViewStateChange, zoomBy, resetNorth } = useMapCamera(() => {
     if (withCoords.length > 0) {
       const avgLat =
         withCoords.reduce((s, g) => s + g.latitude, 0) / withCoords.length;
@@ -1366,7 +1414,7 @@ function GatewayMapModal({ gateways, onClose }) {
       return { latitude: avgLat, longitude: avgLng, zoom: 10 };
     }
     return { latitude: 39, longitude: -98, zoom: 3 };
-  });
+  }, { heightOf: () => mapBoxRef.current?.clientHeight });
 
   const flyTo = (lat, lng) =>
     setViewState((v) => ({ ...v, latitude: lat, longitude: lng, zoom: 14 }));
@@ -1401,26 +1449,34 @@ function GatewayMapModal({ gateways, onClose }) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="m-4 flex flex-1 overflow-hidden rounded-2xl bg-surface-raised shadow-lg lg:m-8">
+      {/* Map beside the list; over it where there is no room for both. */}
+      <div className="m-4 flex flex-1 flex-col overflow-hidden rounded-2xl bg-surface-raised shadow-lg md:flex-row lg:m-8">
         {/* Map */}
-        <div className="relative flex-1">
+        <div ref={mapBoxRef} className="relative min-h-0 flex-1">
           <DeckGL
             viewState={viewState}
-            onViewStateChange={({ viewState: vs }) => setViewState(vs)}
+            onViewStateChange={onViewStateChange}
             layers={layers}
             controller={true}
             getTooltip={({ object }) =>
               object && `${gatewayName(object.public_key) || object.mac}`
             }
           >
-            <MapGL mapStyle={dark ? BASEMAP_DARK : BASEMAP_LIGHT}>
-              <NavigationControl position="top-right" />
-            </MapGL>
+            <MapGL mapStyle={dark ? BASEMAP_DARK : BASEMAP_LIGHT} />
           </DeckGL>
+          <MapZoomControl
+            onZoomIn={() => zoomBy(1)}
+            onZoomOut={() => zoomBy(-1)}
+            onResetNorth={resetNorth}
+            bearing={viewState.bearing}
+            pitch={viewState.pitch}
+            touch={isMobile}
+            className="right-2.5 top-2.5"
+          />
         </div>
 
         {/* Sidebar table */}
-        <div className="flex w-80 flex-col border-l border-border">
+        <div className="flex h-2/5 flex-col border-t border-border md:h-auto md:w-80 md:border-l md:border-t-0">
           <div className="flex items-center justify-between border-b border-border px-4 py-3">
             <h3 className="text-sm font-medium text-content-primary">
               Gateway Locations
@@ -2100,7 +2156,7 @@ function OnboardModal({ gateway, onClose, initialStep = "issue" }) {
 // ---------------------------------------------------------------------------
 
 export default function MultiGateway() {
-  const { gateways, summary, sseStatus, gatewaysLoaded } = useMultiGateway();
+  const { gateways, gatewaysRef, summary, sseStatus, gatewaysLoaded } = useMultiGateway();
   const [searchParams, setSearchParams] = useSearchParams();
   const [selectedMac, setSelectedMac] = useState(
     () => searchParams.get("mac") || null,
@@ -2135,11 +2191,9 @@ export default function MultiGateway() {
     }
   };
 
-  // Agent tools read the live gateway list through a ref so the
+  // Agent tools read the live gateway list through the hook's ref so the
   // once-registered tools stay current across SSE updates; selectMac closes
   // over only stable setters, so passing it directly is safe.
-  const gatewaysRef = useRef(gateways);
-  gatewaysRef.current = gateways;
   useWebMcpTools(() => makeMultiGatewayTools(selectMac, () => gatewaysRef.current), []);
 
   // Fetch OUI → DevAddr mapping once

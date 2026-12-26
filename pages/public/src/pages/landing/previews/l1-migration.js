@@ -11,7 +11,7 @@
 import { TONES } from "./tones.js";
 
 export default {
-  tone: TONES.holders[2],
+  tone: TONES.holders[1],
   prints: [
     { id: "migrated", src: { file: "success-banner.png", rect: { x: 36, y: 29, w: 196, h: 40 } }, out: 392, x: 62, y: 17, w: 62, r: -3, z: 1, fx: 1.6, fy: -1, fr: -2 },
     { id: "helium", src: { file: "detail.png", rect: { x: 0, y: 3, w: 448, h: 60 } }, out: 960, x: 73, y: 44, w: 128, r: 4, z: 2, fx: -1.4, fy: 0.4, fr: 5.5 },

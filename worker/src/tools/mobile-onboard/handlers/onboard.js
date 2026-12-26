@@ -17,11 +17,9 @@ import {
   fetchAsset,
   fetchAssetProof,
   getCanopyDepth,
+  isDasNotFound,
 } from "../../../lib/helium-solana.js";
 import { getMobileOnboardFees } from "../services/fees.js";
-
-// Helius/DAS error text for a cNFT the indexer hasn't picked up yet.
-const DAS_NOT_FOUND_RE = /not found|RecordNotFound/i;
 
 /**
  * POST /onboard
@@ -118,7 +116,7 @@ export async function handleOnboard(request, env) {
 
     const dasError = assetRes?.__dasError || proofRes?.__dasError;
     if (dasError) {
-      if (DAS_NOT_FOUND_RE.test(dasError.message || "")) {
+      if (isDasNotFound(dasError)) {
         return jsonResponse(
           { error: "Hotspot isn't indexed yet", not_indexed: true },
           400,

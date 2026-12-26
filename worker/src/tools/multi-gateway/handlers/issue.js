@@ -5,9 +5,12 @@
  * Returns serialized transactions (base64) for the frontend wallet to sign.
  */
 import { PublicKey, ComputeBudgetProgram, VersionedTransaction, TransactionMessage, Connection } from "@solana/web3.js";
+import bs58 from "bs58";
 import { jsonResponse } from "../../../lib/response.js";
 import {
   ECC_VERIFIER_URL,
+  heliumWalletKey,
+  addGatewayNamesOwner,
   DATA_ONLY_CONFIG_KEY,
   CONFIG_COLLECTION_OFFSET,
   CONFIG_MERKLE_OFFSET,
@@ -52,10 +55,15 @@ export async function handleIssueAndOnboard(mac, request, env) {
   const gatewayPubkey = found.data.public_key;
   const host = getHost(env);
   const writeKey = env.MULTI_GATEWAY_WRITE_API_KEY || env.MULTI_GATEWAY_API_KEY;
+  // The aggregator base58-decodes `owner` and `payer` and writes those bytes
+  // into the add-gateway message as they are. The ECC verifier co-signs only a
+  // message whose owner is the recipient wallet as a Helium key, so that is the
+  // form sent here: the 32-byte Solana address would be refused.
+  const heliumOwner = bs58.encode(heliumWalletKey(ownerPubkey));
   const addRes = await fetch(`http://${host}:${found.port}/gateways/${mac}/add`, {
     method: "POST",
     headers: { "X-API-Key": writeKey, "Content-Type": "application/json" },
-    body: JSON.stringify({ owner: ownerStr, payer: ownerStr }),
+    body: JSON.stringify({ owner: heliumOwner, payer: heliumOwner }),
     signal: AbortSignal.timeout(10_000),
   });
   if (!addRes.ok) {
@@ -82,6 +90,12 @@ export async function handleIssueAndOnboard(mac, request, env) {
 
     if (!configAccount) {
       return jsonResponse({ error: "DataOnlyConfig account not found on-chain" }, 500);
+    }
+
+    // The verifier would answer this with a bare 400. Say what is wrong: the
+    // aggregator did not write the owner it was sent.
+    if (!addGatewayNamesOwner(addTxnData.unsigned_msg, ownerPubkey)) {
+      return jsonResponse({ error: "The aggregator's add gateway message does not name this wallet as its owner" }, 500);
     }
 
     const configData = configAccount.data;

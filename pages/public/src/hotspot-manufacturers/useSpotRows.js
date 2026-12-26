@@ -1,0 +1,51 @@
+import { useCallback, useEffect, useState } from "react";
+import { fetchHexGateways, retryOnce } from "../lib/iotStatusApi.js";
+import { cellAt, joinCell, recordsAt } from "./data.js";
+
+/** Cells read at once. A spot has ten at most. */
+const CONCURRENCY = 4;
+const IDLE = { id: null, attempt: 0, cells: null };
+
+/**
+ * The named Hotspots at a clicked spot, read live and matched to the day's
+ * records (data.js joinCell): { status, cells, retry }. `status` is "idle" (no
+ * spot), "far" (too many places: nothing is requested), "loading" or "ready".
+ * Each cell is { h3, lng, lat, rows, exact, truncated, error }; one that failed
+ * has `error` and no rows, and the others still list theirs. Filters don't
+ * refetch. `slotOf` is slotLookup's table. A new spot, a close, a retry or an unmount cancels what is in flight.
+ */
+export default function useSpotRows(spot, scene, slotOf) {
+  const [done, setDone] = useState(IDLE);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+
+  useEffect(() => {
+    if (!spot?.cells || !scene) return undefined;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const records = recordsAt(scene, spot.cells, spot.indices);
+    const cells = new Array(spot.cells.length);
+    let next = 0;
+    const worker = async () => {
+      while (next < cells.length && !signal.aborted) {
+        const i = next++;
+        const place = spot.cells[i];
+        const h3 = cellAt(place);
+        try {
+          const { rows: live, truncated } = await retryOnce(() => fetchHexGateways(h3, { signal }), 400, signal);
+          cells[i] = { h3, ...place, ...joinCell(records[i], live, slotOf), truncated, error: null };
+        } catch (error) {
+          cells[i] = { h3, ...place, rows: [], exact: false, truncated: false, error };
+        }
+      }
+    };
+    Promise.all(Array.from({ length: Math.min(CONCURRENCY, cells.length) }, worker)).then(() => {
+      if (!signal.aborted) setDone({ id: spot.id, attempt, cells });
+    });
+    return () => controller.abort();
+  }, [spot, scene, slotOf, attempt]);
+
+  const cells = spot?.cells && done.id === spot.id && done.attempt === attempt ? done.cells : null;
+  const status = !spot ? "idle" : !spot.cells ? "far" : cells ? "ready" : "loading";
+  return { status, cells, retry };
+}

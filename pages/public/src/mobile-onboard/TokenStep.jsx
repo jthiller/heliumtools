@@ -33,7 +33,7 @@ const GRIND_HINTS = {
  * discarded — only the public token (no private key) is passed upward and kept
  * in the draft.
  */
-export default function TokenStep({ gateway, token, onToken, onContinue }) {
+export default function TokenStep({ gateway, token, owner, onToken, onContinue }) {
   const committed = Boolean(gateway && token);
 
   const [error, setError] = useState(null);
@@ -144,7 +144,7 @@ export default function TokenStep({ gateway, token, onToken, onContinue }) {
       setGrinding(false);
     }
     try {
-      const built = buildTokenFromPrivateKey(current.priv);
+      const built = buildTokenFromPrivateKey(current.priv, owner.toBytes());
       onToken({
         gateway: { b58: built.gatewayB58, name: built.animalName },
         token: built.token,

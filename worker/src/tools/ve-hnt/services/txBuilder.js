@@ -35,7 +35,7 @@ function encodeClaimArgs(epoch) {
  * Account list from helium-sub-daos/src/instructions/delegation/claim_rewards_v1.rs:
  *   position (mut), mint (mut), position_token_account (read), position_authority (signer),
  *   registrar (mut), dao (mut), sub_dao (mut), delegated_position (mut), hnt_mint (mut),
- *   dao_epoch_info (read), delegator_pool (mut), delegator_ata (mut; init_if_needed),
+ *   dao_epoch_info (mut), delegator_pool (mut), delegator_ata (mut; init_if_needed),
  *   delegator_pool_circuit_breaker (mut), vsr_program, system_program,
  *   circuit_breaker_program, associated_token_program, token_program, payer (signer, mut)
  */
@@ -65,7 +65,7 @@ function buildClaimRewardsV1Ix({
     { pubkey: subDao, isSigner: false, isWritable: true },
     { pubkey: delegatedPositionKey, isSigner: false, isWritable: true },
     { pubkey: HNT_MINT, isSigner: false, isWritable: true },
-    { pubkey: daoEpochInfoKey(DAO_KEY, epoch), isSigner: false, isWritable: false },
+    { pubkey: daoEpochInfoKey(DAO_KEY, epoch), isSigner: false, isWritable: true },
     { pubkey: delegatorPool, isSigner: false, isWritable: true },
     { pubkey: delegatorAta, isSigner: false, isWritable: true },
     { pubkey: delegatorPoolCircuitBreaker, isSigner: false, isWritable: true },

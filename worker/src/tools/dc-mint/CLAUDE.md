@@ -103,11 +103,26 @@ prefix router in `worker/src/index.js`.
 - `constants.js` — exports `HNT_MINT` and `DC_MINT` as `PublicKey`s. The latter is
   the DC token mint `dcuc8Amr83Wz27ZkQ2K9NS6r8zRpf1J6cvArEBDZDmm`, imported by
   multi-gateway (as `DC_MINT_KEY`).
-- `solanaUtils.js` — `confirmAndVerify(connection, signature)` confirms then
+- `solanaUtils.js` — `confirmAndVerify(connection, signature)` polls
+  `getSignatureStatuses` until the signature is confirmed (every 1 s, giving up
+  after 90 s, when its blockhash has expired; a failed poll doesn't end it), then
   re-fetches via `getTransaction` (retry x5 with backoff, because `getTransaction`
-  indexing lags `confirmTransaction` on some RPC nodes) and throws a descriptive
-  error parsed from `meta.logMessages` if the tx failed on-chain. Also `cleanInt`
-  and `cleanDecimal` (locale-aware decimal normalization for the amount inputs).
+  indexing lags the signature status on some RPC nodes) and throws a descriptive
+  error parsed from `meta.logMessages` if the tx failed on-chain: `failureReason`
+  walks the call stack the logs describe to the innermost call that failed and
+  leads with the last thing that call logged itself ("insufficient funds", an
+  AnchorError, the System Program's "Transfer: insufficient lamports …"), then
+  the outermost `Program … failed: custom program error` line, since that line
+  alone names only the top-level program and its code alone can't tell a DC
+  shortfall from a SOL one. `signAndBroadcast(…, { preflight: true })` has a
+  wallet-signed transaction simulated before it is sent and reports a refused
+  simulation through the same `failureReason` ("Transaction would fail: …");
+  the default stays `skipPreflight`. It polls rather
+  than calling `connection.confirmTransaction`, which subscribes over a WebSocket:
+  the browser's `Connection` is the Worker's HTTP-only relay (`/shared/solana-rpc`).
+  Every wallet tool confirms through it (`signAndBroadcast` wraps it). Also
+  `cleanInt` and `cleanDecimal` (locale-aware decimal normalization for the amount
+  inputs).
 - `pages/public/src/lib/dcMintApi.js` — API client: `buildMintTransaction`,
   `buildDelegateTransaction`, `fetchHntPrice`, `resolvePayerKey`, plus `resolveOui`
   (which actually hits the **dc-purchase** API at `/dc-purchase/oui/<oui>`).
@@ -167,8 +182,10 @@ prefix router in `worker/src/index.js`.
   from this tool. It renders the modal behind a "Mint DC" action and uses
   `confirmAndVerify` for its own gateway transactions.
 - **iot-onboard** (`pages/public/src/iot-onboard/IotOnboard.jsx`) — imports
-  `confirmAndVerify` from `../dc-mint/solanaUtils.js` to verify its onboarding
-  transactions. It does **not** use the modal or build-mint endpoint.
+  `signAndBroadcast` from `../dc-mint/solanaUtils.js` for its onboarding
+  transactions (with `preflight: true` for the data-only ones, which the wallet
+  pays for), plus `DcMintModal` and `DC_MINT` for the top-up it offers when the
+  wallet paying the onboard fee is short on DC.
 - **update-location** (`pages/public/src/update-location/UpdatePanel.jsx`) —
   imports `DcMintModal`, `DC_MINT`, and `signAndBroadcast` for the DC-gated
   location re-assert flow.
@@ -239,6 +256,8 @@ offset 104). Historically the legacy receiver feed
 ## WebMCP
 
 The /dc-mint page registers agent tools `get-dc-mint-quote` (oracle-price conversion between HNT/DC/USD via `/price`) and `resolve-oui` (OUI number or payer key) from `pages/public/src/dc-mint/webmcpTools.js`. The burn itself stays wallet-signed in the UI. Framework: `pages/public/src/webmcp/CLAUDE.md`.
+
+Quote and OUI-resolution requests forward the WebMCP execution signal to their fetches; a cancelled invocation stops waiting for the network response.
 
 ## Landing preview
 
