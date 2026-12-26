@@ -156,6 +156,10 @@ range.
 One instance globally (fixed name `"hub"`) polls the price and fans it out, so N
 streaming subscribers cost one poll rather than N. It speaks WebSocket only: a
 `/ws` client is connected to it directly, a `/sse` client through the Worker.
+(Its `fetch` still answers `/sse` with an empty event stream. That is only for
+the deploy of 2026-12-26 that moved `/sse` into the Worker, when a Worker still
+on the old code could forward a reconnecting client to the new hub, and a 404
+would have ended that `EventSource` for good. Remove it afterwards.)
 
 **It has to be able to sleep between polls.** Cloudflare bills a DO for all the
 time it is awake or can't hibernate. One 128 MB DO kept awake around the clock is

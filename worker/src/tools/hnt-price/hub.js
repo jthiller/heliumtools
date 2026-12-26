@@ -85,6 +85,16 @@ export class HntPriceHub {
     if (url.pathname === "/ws") {
       return this.handleWebSocket(request);
     }
+    // Only for the deploy that moved /sse into the Worker. Worker and DO don't
+    // change code at the same moment, so a Worker still on the old code can
+    // forward a reconnecting /sse client here. A 404 would end its EventSource
+    // for good. A stream that ends at once makes it try again 3 seconds later,
+    // until it reaches the new Worker. Remove once that deploy is out.
+    if (url.pathname === "/sse") {
+      return new Response("retry: 3000\n\n", {
+        headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store", ...corsHeaders },
+      });
+    }
     return new Response("Not found", { status: 404 });
   }
 

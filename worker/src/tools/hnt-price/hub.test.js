@@ -91,3 +91,11 @@ test("a price from KV that only the newcomer was sent still reaches the others",
   await w.wake().alarm();
   assert.deepEqual(first, [1]);
 });
+
+test("a /sse request from a Worker still on the old code is told to try again", async () => {
+  const res = await world().wake().fetch(new Request("https://hub/sse"));
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "text/event-stream");
+  assert.equal(res.headers.get("access-control-allow-origin"), "*");
+  assert.equal(await res.text(), "retry: 3000\n\n");
+});
