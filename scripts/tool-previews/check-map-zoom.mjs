@@ -136,8 +136,10 @@ await run(
       page.on('pageerror', (e) => page.errors.push(String(e)));
       page.on('console', (m) => { if (m.type() === 'error') page.errors.push(`${m.text()} ${m.location().url.split('?')[0]}`); });
       await MAPS[name].open(page, how);
+      // The Deck is asked if it is ready first: it has no device before the page's load
+      // event, and until then getViewports() throws, which would end the wait.
       // The probe finds the basemap only once the page has drawn it twice.
-      await page.waitForFunction(() => window.__map.deck()?.getViewports().length && (window.__map.map() || window.__map.setView({}))?.isStyleLoaded(), null, { timeout: 60000 });
+      await page.waitForFunction(() => window.__map.deck()?.isInitialized && window.__map.deck().getViewports().length && (window.__map.map() || window.__map.setView({}))?.isStyleLoaded(), null, { timeout: 60000 });
       return page;
     }
 
@@ -242,7 +244,7 @@ await run(
       await moved(page, 'after the wheel, - counts from there', wheeled, -1);
       await notchBehindFrame(page, box, click);
       await notchDuringEase(page, measure, click);
-      box = await measure(); // a notch the map did not take has scrolled the page
+      box = await measure(); // a notch the map did not take can have scrolled the page
       await deadDoubleClick(page, box, click);
 
       // The page's own move does too.
@@ -451,8 +453,8 @@ await run(
     // the next click counts from where the map came to rest.
     // deck.gl's own report of the notch says whether a transition was running. A notch
     // that did not reach the page, was not taken by deck.gl, or came before the press or
-    // once the ease was over is a missed try. A press that had started no ease by the
-    // time the notch came fails at once.
+    // once the ease was over is a missed try, and so is a press that never reached +. A
+    // press that had started no ease by the time the notch came fails at once.
     // "Kept" is at rest on the very camera deck.gl reported for the notch.
     async function notchDuringEase(page, measure, click) {
       const what = "a real wheel notch reaches deck.gl during a button's ease";
@@ -464,10 +466,10 @@ await run(
       do {
         miss = await placeAway(page);
         if (!miss) {
-          const box = await measure(); // at each try: a notch deck.gl does not take scrolls the page
+          await button(page, 'Zoom in').focus(); // before the map is measured: focus() can scroll the page
+          const box = await measure(); // at each try: a notch deck.gl does not take can scroll the page
           await page.mouse.move(box.x + box.width * 0.75, box.y + box.height * 0.4);
           await recordNotch(page);
-          await button(page, 'Zoom in').focus();
           // By keyboard, so the pointer stays over the map. Enter clicks as it goes down,
           // and the notch has to arrive inside a 200 ms ease: the key comes up after it,
           // so that only one round trip lies between the two.
@@ -483,15 +485,16 @@ await run(
             still = same(now, left, 1e-9);
             left = now;
           }
-          const { wheel } = await page.evaluate(() => window.__reached.stop());
+          const { pressed, wheel } = await page.evaluate(() => window.__reached.stop());
           notch = wheel?.notch;
-          if (!wheel) miss = 'no wheel event reached the page';
+          if (!pressed) miss = 'the press never reached +';
+          else if (!wheel) miss = 'no wheel event reached the page';
           else if (!wheel.taken || !notch) miss = 'deck.gl did not take the notch';
           else if (!wheel.pressed) miss = 'the notch came before the press';
-          else if (!wheel.eased && !notch.inTransition && near(wheel.zoom, AWAY.zoom, 1e-6)) {
-            // `eased` too: deck.gl ends an ease as it reports the last frame, which React
-            // has yet to draw, so the drawn zoom alone could take one just over for none.
-            check(what, false, `Enter on + started no ease, the map was still at zoom ${wheel.zoom.toFixed(2)} when the notch came, ${tryOf(missed)}`);
+          else if (!wheel.eased && !notch.inTransition) {
+            // Wherever the map is drawn. An ease that was over by then had been reported,
+            // so `eased` tells it from none.
+            check(what, false, `Enter on + started no ease, the map was at zoom ${wheel.zoom.toFixed(2)} when the notch came, ${tryOf(missed)}`);
             return;
           } else if (!notch.inTransition) miss = 'the notch came when the ease was over';
         }
