@@ -186,7 +186,8 @@ await run(
       const page = await open(name, { phone });
       const shot = (what) => page.screenshot({ path: path.join(OUT, `${name}-${phone ? 'phone' : 'desktop'}-${what}.png`) });
       const click = (what, n) => press(page, what, n, phone);
-      const box = await page.locator(map.box).boundingBox();
+      const measure = () => page.locator(map.box).boundingBox();
+      let box = await measure();
       await shot('loaded');
 
       // The control itself.
@@ -240,7 +241,8 @@ await run(
       await sleep(SETTLE);
       await moved(page, 'after the wheel, - counts from there', wheeled, -1);
       await notchBehindFrame(page, box, click);
-      await notchDuringEase(page, box, click);
+      await notchDuringEase(page, measure, click);
+      box = await measure(); // a notch the map did not take has scrolled the page
       await deadDoubleClick(page, box, click);
 
       // The page's own move does too.
@@ -448,10 +450,11 @@ await run(
     // that before it had these buttons, and either end is a pass: what matters is that
     // the next click counts from where the map came to rest.
     // deck.gl's own report of the notch says whether a transition was running. A notch
-    // that did not reach the page, came before the press or after the ease, or was not
-    // taken by deck.gl is a missed try. A press that started no ease fails at once.
+    // that did not reach the page, was not taken by deck.gl, or came before the press or
+    // once the ease was over is a missed try. A press that had started no ease by the
+    // time the notch came fails at once.
     // "Kept" is at rest on the very camera deck.gl reported for the notch.
-    async function notchDuringEase(page, box, click) {
+    async function notchDuringEase(page, measure, click) {
       const what = "a real wheel notch reaches deck.gl during a button's ease";
       const missed = [];
       let left;
@@ -461,6 +464,7 @@ await run(
       do {
         miss = await placeAway(page);
         if (!miss) {
+          const box = await measure(); // at each try: a notch deck.gl does not take scrolls the page
           await page.mouse.move(box.x + box.width * 0.75, box.y + box.height * 0.4);
           await recordNotch(page);
           await button(page, 'Zoom in').focus();
@@ -479,17 +483,17 @@ await run(
             still = same(now, left, 1e-9);
             left = now;
           }
-          const { wheel, eased } = await page.evaluate(() => window.__reached.stop());
+          const { wheel } = await page.evaluate(() => window.__reached.stop());
           notch = wheel?.notch;
           if (!wheel) miss = 'no wheel event reached the page';
           else if (!wheel.taken || !notch) miss = 'deck.gl did not take the notch';
-          else if (!eased && !notch.inTransition && near(wheel.zoom, AWAY.zoom, 1e-6)) {
+          else if (!wheel.pressed) miss = 'the notch came before the press';
+          else if (!wheel.eased && !notch.inTransition && near(wheel.zoom, AWAY.zoom, 1e-6)) {
             // `eased` too: deck.gl ends an ease as it reports the last frame, which React
             // has yet to draw, so the drawn zoom alone could take one just over for none.
             check(what, false, `Enter on + started no ease, the map was still at zoom ${wheel.zoom.toFixed(2)} when the notch came, ${tryOf(missed)}`);
             return;
-          } else if (!wheel.pressed) miss = 'the notch came before the press';
-          else if (!notch.inTransition) miss = 'the notch came after the ease';
+          } else if (!notch.inTransition) miss = 'the notch came when the ease was over';
         }
         if (miss) missed.push(miss);
       } while (miss && missed.length < MAX_TRIES);
@@ -521,19 +525,20 @@ await run(
           return real(change);
         };
         const stop = () => {
+          if (listeners.signal.aborted) return seen; // the timer has been: the page's handler is back
           clearTimeout(cap);
           listeners.abort();
           Object.defineProperty(props, 'onViewStateChange', { configurable: true, enumerable: true, writable: true, value: real });
           return seen;
         };
-        const cap = setTimeout(stop, 30000); // if nobody reads it: a try takes about 4 s
+        const cap = setTimeout(stop, 30000); // if nobody reads it: a try sleeps 4 s at most
         // An accessor, because every render of the page assigns this prop again.
         Object.defineProperty(props, 'onViewStateChange', { configurable: true, enumerable: true, get: () => tap, set: (next) => { real = next; } });
         plus.addEventListener('click', () => { seen.pressed = true; }, once);
-        // On the window, one before deck.gl's own listener and one after it, which
+        // On the window, one before deck.gl's own listener and one after it. deck.gl
         // cancels the wheel events it acts on.
         window.addEventListener('wheel', () => {
-          seen.wheel = { pressed: seen.pressed, taken: false, zoom: camera().zoom, notch: null };
+          seen.wheel = { pressed: seen.pressed, eased: seen.eased, taken: false, zoom: camera().zoom, notch: null };
           dispatching = true;
         }, { ...once, capture: true });
         window.addEventListener('wheel', (e) => {
