@@ -24,8 +24,10 @@ const ENTITY_KEY = "11111111111111111111111111111111111111111111";
 const today = new Date().toISOString().slice(0, 10);
 const COOLDOWN_KEY = `claim:hotspot:${ENTITY_KEY}`;
 const DAILY_KEY = `claims:daily:${today}`;
+const INITS_KEY = `claims:inits:${today}`;
 const KV_429 = "KV PUT failed: 429 Too Many Requests";
 const reward = (label) => ({ claimable: true, pending: "100", label, oracleRewards: [], destination: null, recipientExists: true });
+const needsSetup = (label) => ({ ...reward(label), recipientExists: false });
 const sent = (tokenKey) => ({ token: tokenKey.toUpperCase(), decimals: 6, txSignature: `sig-${tokenKey}` });
 const signatures = (claims) => claims.map((c) => c.txSignature);
 const claimRequest = () => new Request("https://worker.test/claim", { method: "POST", body: JSON.stringify({ entityKey: ENTITY_KEY }) });
@@ -113,8 +115,8 @@ test("a later token refused at once still answers with the sent claim", async ()
     return put(key, value);
   };
   // HNT needs its recipient set up, and today's setup budget is spent.
-  pendingRewards = { iot: reward("IOT"), hnt: { ...reward("HNT"), recipientExists: false } };
-  env.KV.store.set(`claims:inits:${today}`, "1");
+  pendingRewards = { iot: reward("IOT"), hnt: needsSetup("HNT") };
+  env.KV.store.set(INITS_KEY, "1");
   const response = await claim();
   assert.equal(response.status, 200);
   const body = await response.json();
@@ -149,6 +151,26 @@ test("a daily count that can't be written keeps the cooldown and the response", 
   assert.equal(response.status, 200);
   assert.deepEqual(signatures((await response.json()).claims), ["sig-hnt", "sig-iot"]);
   assert.equal(env.KV.store.has(COOLDOWN_KEY), true);
+});
+
+test("a setup count that can't be written still reports the token as sent", async (t) => {
+  refusePuts(t, (key) => key === INITS_KEY);
+  pendingRewards = { hnt: needsSetup("HNT"), iot: needsSetup("IOT") };
+  const response = await claim();
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.claims[0].txSignature, "sig-hnt");
+  // The request still holds itself to the budget the count would have shown.
+  assert.match(body.claims[1].error, /initialization limit/);
+  assert.equal(storedCooldown().claims[0].txSignature, "sig-hnt");
+});
+
+test("a setup count that fails is written once the loop ends", async (t) => {
+  refusePuts(t, (key, n) => key === INITS_KEY && n === 1);
+  pendingRewards = { hnt: needsSetup("HNT"), iot: reward("IOT") };
+  const response = await claim();
+  assert.deepEqual(signatures((await response.json()).claims), ["sig-hnt", "sig-iot"]);
+  assert.equal(env.KV.store.get(INITS_KEY), "1");
 });
 
 test("a claim where every token fails records nothing", async (t) => {
