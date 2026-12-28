@@ -90,7 +90,8 @@ upstream call and never forwards it to clients.
 **Endpoints:**
 - `GET /gateways` — fan out to all regions, concat `gateways[]`, drop the
   gateways that have been offline for 30 days (see "Unlisted gateways" below),
-  and count `total`/`connected` over what's left.
+  and count `total`/`connected` over what's left. Each row carries only the
+  fields listed in `lib/publicGateway.js` (see "Public fields" below).
 - `GET /gateways/:mac/packets` — 16-hex-char mac; first region with the gateway
   wins, else 404. Initial backfill the chart paints before SSE takes over.
 - `GET /events` — **WebSocket** upgrade (not raw SSE). Forwarded to the
@@ -123,6 +124,8 @@ every 6-hourly tick.
   nothing). `/packets` takes its first hit; `fetchAllGateways` concatenates
   every region's `/gateways`, for the `/gateways` handler and the last-seen
   cron.
+- `lib/publicGateway.js` — the fields of a gateway that `/gateways` returns
+  (below). Tested through the route in `index.test.js`.
 - `last-seen.js` — which gateways `/gateways` lists, and the KV record behind
   that (below). Unit-tested in `last-seen.test.js` (`cd worker && npm test`).
 - `hub.js` — the `MultiGatewayHub` Durable Object (see below).
@@ -139,6 +142,26 @@ every 6-hourly tick.
   and read its `public_key`.
 - `handlers/onchain.js` — batch on-chain status (above).
 - `handlers/issue.js` — issue + onboard transaction builders (below).
+
+### Public fields (`lib/publicGateway.js`)
+
+Every endpoint here is public, and **no response may carry a gateway's network
+address**. The aggregator's gateway rows are written for its operator and
+include addresses, so `/gateways` picks the fields it passes on
+(`PUBLIC_FIELDS`) instead of dropping the ones it shouldn't: a field the fork
+adds later stays private until it is listed. `duplicate_sources` (other senders
+using the gateway's MAC, present only when there are any) is reduced to
+`{ count, seconds_ago }`, enough for the ⚠ beside the MAC in the gateway list.
+
+The packet backfill and the `/events` stream are passed on as they come. The
+fork puts only `mac`, `region` and the radio metadata in them (`PacketMetadata`
+and `GatewayEvent` in its `gateway_table.rs`, checked 2026-12-28). If it ever
+adds an address there, strip it in `index.js` / `hub.js`. `findGateway` returns
+the aggregator's full row to the issue and onboard handlers, which read only its
+`public_key`.
+
+Downlinks don't depend on any of this: the aggregator routes them from its own
+table, and the worker never sends it an address.
 
 ### Unlisted gateways (`last-seen.js`)
 
