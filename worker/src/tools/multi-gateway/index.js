@@ -3,6 +3,7 @@ import { getOuiCache } from "./oui-cache.js";
 import { handleBatchOnchainStatus } from "./handlers/onchain.js";
 import { handleIssueAndOnboard, handleOnboard } from "./handlers/issue.js";
 import { fetchRegions } from "./lib/upstream.js";
+import { publicGateway } from "./lib/publicGateway.js";
 import { fetchListedGateways } from "./last-seen.js";
 
 export async function handleMultiGatewayRequest(request, env, ctx) {
@@ -23,7 +24,7 @@ export async function handleMultiGatewayRequest(request, env, ctx) {
     const gateways = await fetchListedGateways(env);
 
     return jsonResponse({
-      gateways,
+      gateways: gateways.map(publicGateway),
       total: gateways.length,
       connected: gateways.filter((g) => g.connected).length,
     });

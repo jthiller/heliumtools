@@ -123,12 +123,11 @@ function buildOuiLookup(ouiData) {
 }
 
 function buildDuplicateSourcesTitle(gw) {
-  const lines = ["Multiple sources reporting this MAC:"];
-  if (gw.current_source) lines.push(`• ${gw.current_source}  (bound — receiving downlinks)`);
+  const lines = ["Multiple sources reporting this MAC:", "• bound (receiving downlinks)"];
   for (const r of gw.duplicate_sources || []) {
     const ago = r.seconds_ago == null ? "" : `, last seen ${formatDuration(r.seconds_ago)} ago`;
     const hits = r.count > 1 ? `, ${r.count} attempts` : "";
-    lines.push(`• ${r.addr}  (rejected${hits}${ago})`);
+    lines.push(`• rejected${hits}${ago}`);
   }
   return lines.join("\n");
 }
@@ -510,7 +509,7 @@ function GatewayTable({ gateways, selectedMac, onSelect, onchainStatus, onOnboar
                       >
                         <span
                           className="cursor-help text-amber-500"
-                          aria-label="Multiple source IPs reporting this MAC"
+                          aria-label="Multiple sources reporting this MAC"
                         >
                           ⚠
                         </span>
